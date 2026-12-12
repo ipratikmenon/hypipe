@@ -65,3 +65,25 @@ def test_run_baseline_smoke():
     rep = run_baseline(b, CFG, synthetic_costs(), confirmed=True)
     assert rep["dema_baseline"]["n_trades"] > 0
     assert "confirmation_study" in rep and "zone_confirmed" in rep
+
+
+def test_run_universe_drops_unprofitable_and_pools(tmp_path):
+    from fx_commodities.backtest.walkforward import run_universe, write_universe
+    sb = {"GOOD": synthetic_bars(100 * 60, seed=1),
+          "RND": synthetic_bars(100 * 60, seed=2, drift_sd=0.0)}
+    cm = {k: synthetic_costs() for k in sb}
+    ledger = tmp_path / "t.json"
+    rep = run_universe(sb, CFG, cm, ledger_path=ledger, record=True, **FAST)
+    assert set(rep["per_symbol"]) == {"GOOD", "RND"}
+    assert "GOOD" in rep["live_universe"]["profitable_symbols"]
+    assert "RND" in rep["live_universe"]["dropped_pf_below_1"]
+    assert json.loads(ledger.read_text())["count"] == 1      # one trial per universe run
+    p = write_universe(rep, tmp_path / "out")
+    assert json.loads(p.read_text())["profitable_symbols"] == rep["live_universe"]["profitable_symbols"]
+    assert (tmp_path / "out" / "walkforward_POOLED.json").exists()
+    assert (tmp_path / "out" / "walkforward_GOOD.json").exists()
+
+
+def test_windows_report_hmm_and_har_status(good):
+    w = next(w for w in good["windows"] if "skipped" not in w)
+    assert w["hmm_ok"] and "crisis_frac_test" in w and "har_ok" in w

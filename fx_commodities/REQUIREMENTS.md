@@ -812,11 +812,17 @@ the trade inequality of §8.0 actually applies to.
   `⌈(n+1)(1−ε)⌉/n` empirical quantile of `α` with `ε = CONFORMAL_EPS`
   (default 0.2). At trade time, the bet is allowed only if
   `1 − p̂ ≤ q̂` — i.e. the (1−ε) conformal prediction set contains *only*
-  "success". This is a distribution-free guarantee that, on exchangeable data,
-  at most ε of allowed bets are mispredicted at this confidence level — a
-  principled abstention rule rather than an arbitrary second threshold.
-  (Markets aren't perfectly exchangeable — the guarantee degrades under drift,
-  which is exactly what §8.10 monitors.)
+  "success". **What this does and does not guarantee (corrected):** split-conformal
+  guarantees *marginal coverage* — on exchangeable data the (1−ε) prediction set
+  contains the true class for ≥ 1−ε of fresh samples. It does **not** bound the
+  loss rate among the bets that pass the gate; when the model is weak, `q̂` is
+  large and the gate is nearly always open. The gate is therefore an abstention
+  filter on *uncertain* predictions, and the real selectivity comes from the
+  edge-margin test `p̂ ≥ p* + EDGE_MARGIN` (§9.1). Markets aren't perfectly
+  exchangeable — coverage degrades under drift, which is exactly what §8.10
+  monitors (realized error of allowed bets is measured there, not assumed).
+
+---
 
 ### 8.9 Kalman trend filter (`model/kalman.py`)
 

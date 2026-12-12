@@ -27,11 +27,12 @@ from ..model.conformal import conformal_quantile, ece, fit_isotonic
 from ..model.dataset import (average_uniqueness, build_dataset, purged_kfold_indices,
                              time_decay_weights)
 from ..model.ensemble import decide
+from ..model.har import HarRV, har_atr, realized_variance
 from ..model.frac_diff import ffd_features, select_d
 from ..model.kalman import kalman_trend
 from ..model.labeling import triple_barrier_labels
 from ..model.meta import meta_features, meta_labels, primary_events, train_meta
-from ..model.regime import variance_ratio_features
+from ..model.regime import RegimeHMM, variance_ratio_features
 from ..model.train import train_primary
 from .baseline import DemaBaseline
 from .common import crypto_costs, load_bars, spec_for, synthetic_bars, synthetic_costs
@@ -48,7 +49,7 @@ FROZEN_PARAMS = dict(n_estimators=150, min_child_samples=100)
 GATE_PF, GATE_DD_FRAC, GATE_PSR = 1.1, 0.10, 0.95
 
 
-def build_features(bars: pd.DataFrame, costs, cfg: Settings) -> pd.DataFrame:
+def build_features(bars: pd.DataFrame, costs, cfg: Settings, rv_window: int = 72) -> pd.DataFrame:
     """Causal feature frame (every column uses only data up to its own bar)."""
     f = bars.reset_index(drop=True).copy()
     c, atr = f["close"], f["atr"]
@@ -64,13 +65,51 @@ def build_features(bars: pd.DataFrame, costs, cfg: Settings) -> pd.DataFrame:
     sp = f["spread_mean_points"]
     # live round-trip cost in ATR units: spread + slippage (both sides) + commission
     commission_px = 2 * costs.commission_per_lot_side * costs.point / costs.tick_value_per_lot
-    f["spread_atr"] = ((sp + 2 * costs.slippage_points) * costs.point + commission_px) / atr
+    f["cost_px"] = (sp + 2 * costs.slippage_points) * costs.point + commission_px
+    f["spread_atr"] = f["cost_px"] / atr          # replaced per window by cost_px / atr_h
+    f["atr_h"] = atr                              # replaced per window by HAR-ATR
+    f["p_crisis"] = 0.0                           # replaced per window by the HMM
     f["spread_pct"] = sp * costs.point / c * 100
     f["spread_z"] = (sp - sp.rolling(200, min_periods=50).mean()) / sp.rolling(200, min_periods=50).std()
     f["l0_dir"] = np.where(f["cross_up"] & (c > f["dema_95"]), 1,
                            np.where(f["cross_down"] & (c < f["dema_95"]), -1, 0))
     f["_lr"] = lr
+    f["_lrv"] = np.log((lr ** 2).rolling(rv_window, min_periods=rv_window // 2).sum() + 1e-12)
     return f
+
+
+def bars_per_day_of(F: pd.DataFrame) -> float:
+    width_ms = float(np.median(F["ts_close_ms"] - F["ts_open_ms"]))
+    return 86_400_000.0 / width_ms
+
+
+def add_regime_and_har(seg: pd.DataFrame, n_train: int, cfg: Settings) -> tuple[pd.DataFrame, dict]:
+    """Fit HMM + HAR on seg[:n_train] only; apply CAUSALLY (forward filter, lagged
+    HAR forecast) over the whole segment. Failures degrade gracefully and are
+    reported: p_crisis=0 / atr_h=atr."""
+    seg = seg.copy()
+    info = {"hmm_ok": False, "har_ok": False}
+    obs = pd.DataFrame({"r": seg["_lr"] * 100, "lrv": seg["_lrv"]})
+    valid = obs.notna().all(axis=1).to_numpy()
+    tr_valid = valid.copy()
+    tr_valid[n_train:] = False
+    try:
+        hmm = RegimeHMM(cfg.hmm_states).fit(obs.to_numpy()[tr_valid])
+        probs = hmm.filtered_probs(obs.to_numpy()[valid])
+        seg.loc[valid, "p_crisis"] = probs["p_crisis"].to_numpy()
+        info["hmm_ok"] = True
+    except Exception as e:                       # noqa: BLE001
+        log.warning("HMM unavailable (%s) — p_crisis=0", e)
+    try:
+        rv = realized_variance(seg.iloc[:n_train])
+        har = HarRV().fit(rv)
+        fc = har.forecast_series(realized_variance(seg)).dropna()
+        seg["atr_h"] = har_atr(seg["atr"], seg, fc, bars_per_day_of(seg))
+        info["har_ok"] = True
+    except Exception as e:                       # noqa: BLE001
+        log.warning("HAR unavailable (%s) — atr_h=atr", e)
+    seg["spread_atr"] = seg["cost_px"] / seg["atr_h"]
+    return seg, info
 
 
 def _predict(model, F: pd.DataFrame) -> pd.Series:
@@ -89,7 +128,7 @@ def _sample_touch(meta: pd.DataFrame) -> np.ndarray:
 
 def fit_window(train: pd.DataFrame, cfg: Settings, params: dict, min_events: int = 80):
     """Returns dict(primary, meta, iso, q_hat, ece, n_events) or None if too thin."""
-    labels = triple_barrier_labels(train, train["atr"], cfg.pt_mult, cfg.sl_mult,
+    labels = triple_barrier_labels(train, train["atr_h"], cfg.pt_mult, cfg.sl_mult,
                                    cfg.max_hold_bars)
     X, y, w, meta = build_dataset(train, labels, FEATURES)
     if len(X) < 300 or y.nunique() < 2:
@@ -104,7 +143,7 @@ def fit_window(train: pd.DataFrame, cfg: Settings, params: dict, min_events: int
     primary = train_primary(X, y, w, params)
 
     ev = primary_events(train, oof, cfg.primary_delta, train["l0_dir"])
-    ml = meta_labels(train, train["atr"], ev, cfg.pt_mult, cfg.sl_mult, cfg.max_hold_bars)
+    ml = meta_labels(train, train["atr_h"], ev, cfg.pt_mult, cfg.sl_mult, cfg.max_hold_bars)
     keep = ml["m"].notna() & train.loc[ev.index, FEATURES].notna().all(axis=1)
     ev, ml = ev[keep.to_numpy()], ml[keep.to_numpy()]
     if len(ev) < min_events:
@@ -147,7 +186,7 @@ class MLStrategy:
         r = self.rows[i]
         d = decide(r, float(self.p_up[i]), ph, self.q_hat, self.spec, self.cfg,
                    l0_dir=int(r["l0_dir"]), tier=self.tier, price=r["close"],
-                   atr=r["atr"], har_atr=r["atr"])
+                   atr=r["atr_h"], har_atr=r["atr_h"])
         if d.action == "HOLD":
             return None
         self.decisions.append(d)
@@ -204,8 +243,9 @@ def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
     windows, all_pnl, base_pnl, trades_meta = [], [], [], []
     for wi, a in enumerate(starts):
         b, c = a + train_n, a + train_n + test_n
-        tr = F.iloc[a:b].reset_index(drop=True)
-        te = F.iloc[b:c].reset_index(drop=True)
+        seg, info = add_regime_and_har(F.iloc[a:c].reset_index(drop=True), train_n, cfg)
+        tr = seg.iloc[:train_n].reset_index(drop=True)
+        te = seg.iloc[train_n:].reset_index(drop=True)
         d = select_d(np.log(tr["close"]), cfg.ffd_adf_alpha)
         ffd = ffd_features(F["close"], d)
         tr = tr.assign(ffd_price_z=ffd["ffd_price_z"].iloc[a:b].to_numpy())
@@ -224,7 +264,8 @@ def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
         bpnl = np.array([t.pnl for t in bres.trades])
         all_pnl.extend(pnl.tolist())
         base_pnl.extend(bpnl.tolist())
-        windows.append({"window": wi, "d": d, "q_hat": fit["q_hat"], "ece": fit["ece"],
+        windows.append({"window": wi, "d": d, **info,
+                        "crisis_frac_test": float((te["p_crisis"] > 0.5).mean()), "q_hat": fit["q_hat"], "ece": fit["ece"],
                         "n_train_events": fit["n_events"], "n_trades": len(pnl),
                         "net_pnl": float(pnl.sum()) if len(pnl) else 0.0,
                         "profit_factor": _pf(pnl) if len(pnl) else None})
@@ -261,9 +302,46 @@ def write_report(report: dict, out_dir: Path) -> Path:
     return out_dir / f"{stem}.json"
 
 
+def run_universe(symbol_bars: dict, cfg: Settings, costs_map: dict, *,
+                 ledger_path: Path | None = None, record: bool = False, **kw) -> dict:
+    """Walk-forward every symbol, then gate the POOLED OOS trades (one trial per
+    run). Symbols with per-symbol profit factor < 1.0 are dropped from the live
+    universe (REQUIREMENTS §10.3). `kw` goes to walkforward()."""
+    per = {sym: walkforward(bars, cfg, costs_map[sym], sym, **kw)
+           for sym, bars in symbol_bars.items()}
+    n_prev, var_sr = ledger_stats(ledger_path) if ledger_path else (0, 0.0)
+    pooled_pnl = np.array([x for r in per.values() for x in r["pnl"]])
+    pooled = evaluate_gates(pooled_pnl, cfg, n_prev + 1, var_sr)
+    keep, dropped = [], {}
+    for sym, r in per.items():
+        pf = r["aggregate"].get("profit_factor_after_costs")
+        if pf is not None and pf >= 1.0:
+            keep.append(sym)
+        else:
+            dropped[sym] = pf
+    live = {"symbols": keep if pooled["pass_all"] else [], "profitable_symbols": keep,
+            "dropped_pf_below_1": dropped, "pooled_gates_pass": pooled["pass_all"]}
+    if record and ledger_path and len(pooled_pnl) > 1:
+        record_trial(ledger_path, "walkforward_" + "+".join(per), pooled["sharpe_per_trade"],
+                     {"symbols": list(per)})
+    return {"per_symbol": per, "pooled": pooled, "live_universe": live,
+            "pooled_pnl": pooled_pnl.tolist()}
+
+
+def write_universe(rep: dict, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for r in rep["per_symbol"].values():
+        write_report(r, out_dir)
+    pooled = {"pooled": rep["pooled"],
+              "per_symbol": {s: r["aggregate"] for s, r in rep["per_symbol"].items()}}
+    (out_dir / "walkforward_POOLED.json").write_text(json.dumps(pooled, indent=2, default=str))
+    (out_dir / "live_universe.json").write_text(json.dumps(rep["live_universe"], indent=2))
+    return out_dir / "live_universe.json"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--symbol", default="BTCUSD")
+    ap.add_argument("--symbol", default="BTCUSD", help="one symbol or comma list")
     ap.add_argument("--synthetic", action="store_true")
     ap.add_argument("--train-days", type=int, default=60)
     ap.add_argument("--test-days", type=int, default=10)
@@ -271,20 +349,23 @@ def main() -> None:
     ap.add_argument("--no-record", action="store_true", help="do not increment trial ledger")
     a = ap.parse_args()
     cfg = load_settings()
+    ledger = None if a.synthetic else cfg.reports_dir / "trials.json"
+    record = not a.no_record and ledger is not None
     if a.synthetic:
-        bars, costs, sym = synthetic_bars(288 * 100), synthetic_costs(), "SYNTH"
+        sb, cm = {"SYNTH": synthetic_bars(288 * 100)}, {"SYNTH": synthetic_costs()}
         td, sd = 40, 10
-        cfg = replace(cfg, capital_total=1000.0)
     else:
         from ..data.store import Store
-        bars = load_bars(Store(cfg.data_root), a.symbol)
-        costs, sym = crypto_costs(float(bars["close"].mean()), a.fee_bps), a.symbol
+        store = Store(cfg.data_root)
+        sb = {s: load_bars(store, s) for s in [x.strip().upper() for x in a.symbol.split(",")]}
+        cm = {s: crypto_costs(float(b["close"].mean()), a.fee_bps) for s, b in sb.items()}
         td, sd = a.train_days, a.test_days
-    ledger = None if a.synthetic else cfg.reports_dir / "trials.json"
-    rep = walkforward(bars, cfg, costs, sym, td, sd, ledger_path=ledger,
-                      record=not a.no_record and ledger is not None)
-    path = write_report(rep, cfg.reports_dir)
-    print(json.dumps({k: v for k, v in rep.items() if k not in ("pnl", "windows")}, indent=2, default=str))
+    rep = run_universe(sb, cfg, cm, ledger_path=ledger, record=record,
+                       train_days=td, test_days=sd)
+    path = write_universe(rep, cfg.reports_dir)
+    print(json.dumps({"pooled": rep["pooled"], "live_universe": rep["live_universe"],
+                      "per_symbol_pf": {s: r["aggregate"].get("profit_factor_after_costs")
+                                        for s, r in rep["per_symbol"].items()}}, indent=2, default=str))
     print("report:", path)
 
 
