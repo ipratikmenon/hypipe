@@ -1,0 +1,18 @@
+{
+  "id": "G-002",
+  "registered": "2026-12-12",
+  "hypothesis": "G-001's zero-cost diagnostic found PF 0.98-1.10, i.e. almost no signal in the base features. Adding (F1) session/level/vwap/vol-regime context and (F2) a cross-asset USD-strength composite gives the model information it lacks. 15m/30m bars and symmetric 1.5/1.5 barriers were the least cost-dominated cells in G-001.",
+  "data": "Dukascopy 1m mid OHLC with real spread",
+  "data_range": {"start": "2023-12-01", "end": "2025-11-30"},
+  "holdout_range": {"start": "2025-12-01", "end": "2026-11-30"},
+  "symbols": ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
+  "axes": {
+    "feature_set": ["F0", "F1", "F2"],
+    "bar_minutes": [15, 30],
+    "geometry": {"B": {"pt": 1.5, "sl": 1.5, "max_hold": 60}}
+  },
+  "fixed": {"train_days": 60, "test_days": 10, "hyperparams": "walkforward.FROZEN_PARAMS", "tier": "NONE"},
+  "n_cells": 6,
+  "notes": "F0 cells are the control (current features) re-run on the dev range. The holdout range is NEVER read while developing; it is evaluated at most once, for the single selected cell, by holdout.py (which refuses a second run).",
+  "selection_rule": "DEV: a cell is a candidate only if its pooled gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95) AND DSR>=0.5 with n_trials = ledger_prior + 6 and var_sr = variance of the 6 cell Sharpes. Select the highest DSR. If none qualify the verdict is NULL and the holdout stays sealed. HOLDOUT: run the single selected cell once on holdout_range; it passes only if the same three gates pass there (n_trials = prior + 6 + 1). Whatever the outcome, no further variants are tested against this holdout."
+}

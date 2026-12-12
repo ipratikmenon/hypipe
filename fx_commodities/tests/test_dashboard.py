@@ -55,3 +55,43 @@ def test_ohlcv_returns_candles():
     cfg = replace(load_settings(), data_root=__import__("pathlib").Path("fx_commodities/starter_data"))
     r = TestClient(create_app(cfg)).get("/api/ohlcv", params={"symbol": "BTCUSD", "frm": "2026-07-09", "to": "2026-07-10"}).json()
     assert len(r["candles"]) > 100 and {"time", "open", "close"} <= set(r["candles"][0])
+
+
+def _starter_client():
+    from pathlib import Path
+    cfg = replace(load_settings(), data_root=Path("fx_commodities/starter_data"),
+                  journal_path=Path("nonexistent.db"))
+    return TestClient(create_app(cfg))
+
+
+def test_chart_page_and_symbols():
+    c = _starter_client()
+    assert "canvas" in c.get("/chart").text
+    s = c.get("/api/symbols").json()
+    assert "BTCUSD" in s["symbols"] and 5 in s["timeframes"]
+
+
+def test_chart_payload_has_all_overlays():
+    c = _starter_client()
+    r = c.get("/api/chart", params={"symbol": "BTCUSD", "minutes": 15, "bars": 200,
+                                    "end": "2026-07-10"})
+    assert r.status_code == 200
+    p = r.json()
+    n = len(p["t"])
+    assert 100 <= n <= 200
+    for k in ("vwap", "up1", "dn2", "pdh", "pdl", "day_open", "cvd", "delta", "kalman"):
+        assert len(p["overlays"][k]) == n
+    assert p["profile"]["poc"] is not None and isinstance(p["zones"], list)
+    assert p["proxies"] == ["delta", "cvd"]
+
+
+def test_chart_validation():
+    c = _starter_client()
+    assert c.get("/api/chart", params={"symbol": "BTCUSD", "minutes": 7}).status_code == 400
+    assert c.get("/api/chart", params={"symbol": "NOPE"}).status_code == 404
+    assert c.get("/api/chart", params={"symbol": "BTCUSD", "end": "bad"}).status_code == 400
+
+
+def test_chart_defaults_to_latest_stored_date():
+    p = _starter_client().get("/api/chart", params={"symbol": "BTCUSD", "minutes": 15, "bars": 100}).json()
+    assert len(p["t"]) >= 50          # data ends 2026-07-10, far from "today"

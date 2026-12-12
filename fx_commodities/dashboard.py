@@ -24,6 +24,8 @@ from .config import Settings, load_settings
 from .data.store import Store
 
 INDEX = Path(__file__).parent / "dashboard" / "index.html"
+CHART = Path(__file__).parent / "dashboard" / "chart.html"
+TIMEFRAMES = (1, 5, 15, 30, 60)
 
 
 def _read_json(p: Path):
@@ -71,6 +73,13 @@ def assemble_state(cfg: Settings) -> dict:
     return state
 
 
+def _latest_date(cfg: Settings, symbol: str) -> date:
+    """Newest stored partition for the symbol (falls back to today)."""
+    base = Path(cfg.data_root) / "ohlcv" / f"symbol={symbol}"
+    days = sorted(d.name.split("=", 1)[1] for d in base.glob("date=*")) if base.exists() else []
+    return date.fromisoformat(days[-1]) if days else date.today()
+
+
 def create_app(cfg: Settings | None = None) -> FastAPI:
     cfg = cfg or load_settings()
     app = FastAPI(title="fx_commodities dashboard", version="1.0")
@@ -99,6 +108,65 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         return {"symbol": symbol.upper(), "candles": [
             {"time": int(r.ts), "open": r.open, "high": r.high, "low": r.low,
              "close": r.close} for r in df.itertuples()]}
+
+    @app.get("/chart", response_class=HTMLResponse)
+    def chart_page() -> str:
+        return CHART.read_text(encoding="utf-8")
+
+    @app.get("/api/symbols")
+    def symbols() -> dict:
+        base = Path(cfg.data_root) / "ohlcv"
+        have = sorted(d.name.split("=", 1)[1] for d in base.glob("symbol=*")) if base.exists() else []
+        return {"symbols": have, "timeframes": list(TIMEFRAMES)}
+
+    @app.get("/api/chart")
+    def chart(symbol: str, minutes: int = 5, bars: int = 500, end: str | None = None) -> dict:
+        from .chart_data import build_chart_payload
+        from .backtest.common import load_bars
+        from .features.zones import ZoneSet
+        from .model.kalman import kalman_trend
+        import numpy as np
+        sym = symbol.upper()
+        if minutes not in TIMEFRAMES:
+            raise HTTPException(400, f"minutes must be one of {TIMEFRAMES}")
+        bars = max(50, min(int(bars), 3000))
+        try:
+            end_d = date.fromisoformat(end) if end else _latest_date(cfg, sym)
+        except ValueError:
+            raise HTTPException(400, "end must be YYYY-MM-DD")
+        days = int(bars * minutes / 1440 * 1.6) + 4
+        store = Store(cfg.data_root)
+        ohlcv = store.read_ohlcv(sym, end_d - timedelta(days=days), end_d)
+        if ohlcv.empty:
+            raise HTTPException(404, f"no data for {sym}")
+        from .features.bars import bars_from_ohlcv
+        from .features.indicators import add_classical
+        b = bars_from_ohlcv(ohlcv.drop_duplicates("ts"))
+        if minutes > 1:
+            b = b.set_index("ts_utc").resample(f"{minutes}min").agg(
+                {"open": "first", "high": "max", "low": "min", "close": "last",
+                 "tick_volume": "sum", "spread_mean_points": "mean", "ts_open_ms": "first",
+                 "ts_close_ms": "last", "up_ticks": "sum", "down_ticks": "sum",
+                 "tick_count": "sum"}).dropna(subset=["close"]).reset_index()
+        b = add_classical(b).tail(bars).reset_index(drop=True)
+        zs = ZoneSet(cfg.zone_width_atr, cfg.pivot_n, 1e-5)
+        zs.seed_pivots(b)
+        for _, r in b.iterrows():
+            if r["atr"] > 0:
+                zs.on_bar_close(int(r["ts_close_ms"]), float(r["atr"]))
+        zones = [{"lo": z.lo, "hi": z.hi, "kind": z.kind, "source": z.source,
+                  "strength": z.strength} for z in zs.active()]
+        kf = np.exp(kalman_trend(np.log(b["close"]), cfg.kalman_q, cfg.kalman_r)["kf_level"])
+        trades = []
+        if cfg.journal_path.exists():
+            j = Journal(cfg.journal_path)
+            try:
+                for p in j._conn.execute(
+                        "SELECT * FROM positions WHERE symbol_key=?", (sym,)).fetchall():
+                    trades.append({k: p[k] for k in p.keys() if k != "signal_json"})
+            finally:
+                j.close()
+        return build_chart_payload(b, sym, minutes, zones, trades, kf)
 
     return app
 

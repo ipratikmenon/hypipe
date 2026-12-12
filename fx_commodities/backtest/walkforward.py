@@ -45,6 +45,11 @@ FEATURES = ["adx", "atr_pct", "d_dema10", "d_dema20", "d_dema95", "dema_slope",
             "ret_1", "ret_5", "ret_20", "vr_10", "kf_velocity_z", "ffd_price_z",
             "mod_sin", "mod_cos", "in_london", "in_ny", "spread_atr"]
 
+F1_EXTRA = ["vwap_z", "d_pdh", "d_pdl", "d_dayopen", "atr_rank", "dow_sin", "dow_cos",
+            "spread_z", "rv_ratio"]
+F2_EXTRA = ["usd_ret5", "usd_ret20", "usd_disp"]
+FEATURE_SETS = {"F0": FEATURES, "F1": FEATURES + F1_EXTRA, "F2": FEATURES + F1_EXTRA + F2_EXTRA}
+
 FROZEN_PARAMS = dict(n_estimators=150, min_child_samples=100)
 GATE_PF, GATE_DD_FRAC, GATE_PSR = 1.1, 0.10, 0.95
 
@@ -73,6 +78,15 @@ def build_features(bars: pd.DataFrame, costs, cfg: Settings, rv_window: int = 72
     f["spread_z"] = (sp - sp.rolling(200, min_periods=50).mean()) / sp.rolling(200, min_periods=50).std()
     f["l0_dir"] = np.where(f["cross_up"] & (c > f["dema_95"]), 1,
                            np.where(f["cross_down"] & (c < f["dema_95"]), -1, 0))
+    from ..chart_data import session_levels, vwap_bands
+    vw, lv = vwap_bands(f), session_levels(f)
+    f["vwap_z"] = (c - vw["vwap"]) / atr
+    f["d_pdh"], f["d_pdl"] = (c - lv["pdh"]) / atr, (c - lv["pdl"]) / atr
+    f["d_dayopen"] = (c - lv["day_open"]) / atr
+    f["atr_rank"] = atr.rolling(1000, min_periods=200).rank(pct=True)
+    dow = f["ts_utc"].dt.dayofweek
+    f["dow_sin"], f["dow_cos"] = np.sin(2 * np.pi * dow / 5), np.cos(2 * np.pi * dow / 5)
+    f["rv_ratio"] = lr.rolling(12).std() / lr.rolling(120).std()
     f["_lr"] = lr
     f["_lrv"] = np.log((lr ** 2).rolling(rv_window, min_periods=rv_window // 2).sum() + 1e-12)
     return f
@@ -112,11 +126,11 @@ def add_regime_and_har(seg: pd.DataFrame, n_train: int, cfg: Settings) -> tuple[
     return seg, info
 
 
-def _predict(model, F: pd.DataFrame) -> pd.Series:
-    ok = F[FEATURES].notna().all(axis=1)
+def _predict(model, F: pd.DataFrame, feats: list) -> pd.Series:
+    ok = F[feats].notna().all(axis=1)
     out = pd.Series(np.nan, index=F.index)
     if ok.any():
-        out[ok] = model.predict_proba(F.loc[ok, FEATURES])[:, 1]
+        out[ok] = model.predict_proba(F.loc[ok, feats])[:, 1]
     return out
 
 
@@ -126,11 +140,13 @@ def _sample_touch(meta: pd.DataFrame) -> np.ndarray:
     return np.searchsorted(t0, meta["t_touch"].to_numpy(), side="right") - 1
 
 
-def fit_window(train: pd.DataFrame, cfg: Settings, params: dict, min_events: int = 80):
+def fit_window(train: pd.DataFrame, cfg: Settings, params: dict, min_events: int = 80,
+               feats: list | None = None):
     """Returns dict(primary, meta, iso, q_hat, ece, n_events) or None if too thin."""
+    feats = feats or FEATURES
     labels = triple_barrier_labels(train, train["atr_h"], cfg.pt_mult, cfg.sl_mult,
                                    cfg.max_hold_bars)
-    X, y, w, meta = build_dataset(train, labels, FEATURES)
+    X, y, w, meta = build_dataset(train, labels, feats)
     if len(X) < 300 or y.nunique() < 2:
         return None
     t_touch_s = _sample_touch(meta)
@@ -144,11 +160,11 @@ def fit_window(train: pd.DataFrame, cfg: Settings, params: dict, min_events: int
 
     ev = primary_events(train, oof, cfg.primary_delta, train["l0_dir"])
     ml = meta_labels(train, train["atr_h"], ev, cfg.pt_mult, cfg.sl_mult, cfg.max_hold_bars)
-    keep = ml["m"].notna() & train.loc[ev.index, FEATURES].notna().all(axis=1)
+    keep = ml["m"].notna() & train.loc[ev.index, feats].notna().all(axis=1)
     ev, ml = ev[keep.to_numpy()], ml[keep.to_numpy()]
     if len(ev) < min_events:
         return None
-    XM = meta_features(train.loc[ev.index, FEATURES], oof, ev)
+    XM = meta_features(train.loc[ev.index, feats], oof, ev)
     pos = ev["pos"].to_numpy()
     u = average_uniqueness(pos, ml["t_touch"].to_numpy()) * time_decay_weights(len(ev))
     n_cal = max(int(len(ev) * 0.3), 30)
@@ -194,13 +210,13 @@ class MLStrategy:
                      lots=d.lots, tag="ml", meta={"p_hat": d.p_hat, "edge": d.edge})
 
 
-def _slice_p_hat(fit: dict, test: pd.DataFrame, cfg: Settings):
-    p_up = _predict(fit["primary"], test)
+def _slice_p_hat(fit: dict, test: pd.DataFrame, cfg: Settings, feats: list):
+    p_up = _predict(fit["primary"], test, feats)
     ev = primary_events(test, p_up, cfg.primary_delta, test["l0_dir"])
-    ev = ev[test.loc[ev.index, FEATURES].notna().all(axis=1).to_numpy()]
+    ev = ev[test.loc[ev.index, feats].notna().all(axis=1).to_numpy()]
     p_hat = {}
     if len(ev):
-        XM = meta_features(test.loc[ev.index, FEATURES], p_up, ev)
+        XM = meta_features(test.loc[ev.index, feats], p_up, ev)
         raw = fit["meta"].predict_proba(XM)[:, 1]
         p_hat = dict(zip(ev["pos"].to_numpy().tolist(), fit["iso"].predict(raw).tolist()))
     return p_up, p_hat
@@ -236,13 +252,17 @@ def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
                 train_days: int = 60, test_days: int = 10, bars_per_day: int = 288,
                 params: dict | None = None, ledger_path: Path | None = None,
                 record: bool = False, min_events: int = 80,
-                rv_window: int | None = None) -> dict:
+                rv_window: int | None = None, feature_set: str = "F0",
+                cross: pd.DataFrame | None = None) -> dict:
     params = {**FROZEN_PARAMS, **(params or {})}
     spec = spec_for(costs, symbol)
     if rv_window is None:                # ~6h of bars regardless of bar width
         width_min = float(np.median(bars["ts_close_ms"] - bars["ts_open_ms"])) / 60_000
         rv_window = max(6, round(360 / width_min))
+    feats = FEATURE_SETS[feature_set]
     F = build_features(bars, costs, cfg, rv_window)
+    if cross is not None:                       # causal cross-asset columns, joined on bar open
+        F = F.join(cross, on="ts_open_ms")
     train_n, test_n = train_days * bars_per_day, test_days * bars_per_day
     starts = range(0, len(F) - train_n - test_n + 1, test_n)
     windows, all_pnl, base_pnl, trades_meta = [], [], [], []
@@ -255,11 +275,11 @@ def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
         ffd = ffd_features(F["close"], d)
         tr = tr.assign(ffd_price_z=ffd["ffd_price_z"].iloc[a:b].to_numpy())
         te = te.assign(ffd_price_z=ffd["ffd_price_z"].iloc[b:c].to_numpy())
-        fit = fit_window(tr, cfg, params, min_events)
+        fit = fit_window(tr, cfg, params, min_events, feats)
         if fit is None:
             windows.append({"window": wi, "skipped": "too few events/samples"})
             continue
-        p_up, p_hat = _slice_p_hat(fit, te, cfg)
+        p_up, p_hat = _slice_p_hat(fit, te, cfg, feats)
         strat = MLStrategy(te, p_up, p_hat, fit["q_hat"], cfg, spec)
         res = Backtester(te, costs, cfg.max_hold_bars).run(strat)
         pnl = np.array([t.pnl for t in res.trades])
@@ -307,13 +327,32 @@ def write_report(report: dict, out_dir: Path) -> Path:
     return out_dir / f"{stem}.json"
 
 
+USD_SIGN = {"EURUSD": 1.0, "GBPUSD": 1.0, "XAUUSD": 1.0, "XAGUSD": 1.0, "USDJPY": -1.0}
+
+
+def cross_asset_features(symbol_bars: dict) -> pd.DataFrame:
+    """Causal USD-strength composite: signed mean of trailing returns across the
+    universe, plus cross-sectional dispersion. Index = bar open ms."""
+    r5, r20 = {}, {}
+    for sym, b in symbol_bars.items():
+        c = b.set_index("ts_open_ms")["close"]
+        c = c[~c.index.duplicated()]
+        sgn = USD_SIGN.get(sym, 0.0)
+        r5[sym], r20[sym] = sgn * np.log(c / c.shift(5)), sgn * np.log(c / c.shift(20))
+    a5, a20 = pd.DataFrame(r5), pd.DataFrame(r20)
+    return pd.DataFrame({"usd_ret5": a5.mean(axis=1), "usd_ret20": a20.mean(axis=1),
+                         "usd_disp": a5.std(axis=1)})
+
+
 def run_universe(symbol_bars: dict, cfg: Settings, costs_map: dict, *,
                  ledger_path: Path | None = None, record: bool = False,
                  exp_id: str | None = None, **kw) -> dict:
     """Walk-forward every symbol, then gate the POOLED OOS trades (one trial per
     run). Symbols with per-symbol profit factor < 1.0 are dropped from the live
     universe (REQUIREMENTS §10.3). `kw` goes to walkforward()."""
-    per = {sym: walkforward(bars, cfg, costs_map[sym], sym, **kw)
+    fs = kw.get("feature_set", "F0")
+    cross = cross_asset_features(symbol_bars) if fs == "F2" else None
+    per = {sym: walkforward(bars, cfg, costs_map[sym], sym, cross=cross, **kw)
            for sym, bars in symbol_bars.items()}
     n_prev, var_sr = ledger_stats(ledger_path) if ledger_path else (0, 0.0)
     pooled_pnl = np.array([x for r in per.values() for x in r["pnl"]])

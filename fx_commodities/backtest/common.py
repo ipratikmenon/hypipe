@@ -47,9 +47,13 @@ def spec_for(costs: CostModel, symbol: str = "SYM") -> SymbolSpec:
                       1.0, vmin, 100.0, vstep, 0, 0, 0.0, 0.0, 4, ("IOC",), 0)
 
 
-def load_bars(store, symbol: str, minutes: int = 5, days: int = 400) -> pd.DataFrame:
-    """Stored M1 candles -> `minutes` bars with classical features."""
-    ohlcv = store.read_ohlcv(symbol, date.today() - timedelta(days=days), date.today())
+def load_bars(store, symbol: str, minutes: int = 5, days: int = 400,
+              start: date | None = None, end: date | None = None) -> pd.DataFrame:
+    """Stored M1 candles -> `minutes` bars with classical features. `start`/`end`
+    (inclusive UTC dates) select a fixed range; otherwise the last `days`."""
+    d1 = end or date.today()
+    d0 = start or (d1 - timedelta(days=days))
+    ohlcv = store.read_ohlcv(symbol, d0, d1)
     if ohlcv.empty:
         raise SystemExit(f"no ohlcv data for {symbol} — run backfill_public first")
     b = bars_from_ohlcv(ohlcv.drop_duplicates("ts"))

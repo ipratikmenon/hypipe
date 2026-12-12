@@ -16,6 +16,7 @@ import itertools
 import json
 import logging
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import Callable
 
@@ -43,10 +44,13 @@ def load_grid(path: Path) -> dict:
 
 def cells(spec: dict) -> list[dict]:
     out = []
-    for minutes, (gname, g) in itertools.product(spec["axes"]["bar_minutes"],
-                                                 spec["axes"]["geometry"].items()):
-        out.append({"cell_id": f"{spec['id']}/{gname}@{minutes}m", "bar_minutes": minutes,
-                    "geometry": gname, "pt": g["pt"], "sl": g["sl"], "max_hold": g["max_hold"]})
+    fsets = spec["axes"].get("feature_set")
+    for fs, minutes, (gname, g) in itertools.product(fsets or [None], spec["axes"]["bar_minutes"],
+                                                     spec["axes"]["geometry"].items()):
+        tag = f"{fs}/" if fsets else ""
+        out.append({"cell_id": f"{spec['id']}/{tag}{gname}@{minutes}m", "bar_minutes": minutes,
+                    "geometry": gname, "pt": g["pt"], "sl": g["sl"], "max_hold": g["max_hold"],
+                    "feature_set": fs or "F0"})
     return out
 
 
@@ -62,7 +66,8 @@ def run_grid(spec: dict, cfg: Settings, loader: Callable, costs_fn: Callable,
         costs = {s: costs_fn(s, b) for s, b in bars.items()}
         rep = run_universe(bars, ccfg, costs, record=False,
                            train_days=fixed["train_days"], test_days=fixed["test_days"],
-                           bars_per_day=1440 // c["bar_minutes"])
+                           bars_per_day=1440 // c["bar_minutes"],
+                           feature_set=c["feature_set"])
         log.info("%s: pooled PF %.2f, %d trades", c["cell_id"],
                  rep["pooled"].get("profit_factor_after_costs", float("nan")),
                  rep["pooled"]["n_trades"])
@@ -108,10 +113,13 @@ def main() -> None:
     cfg = load_settings()
     store = Store(cfg.data_root)
     cache: dict = {}
+    rng = spec.get("data_range")                 # dev range only; holdout_range is never read here
+    d0, d1 = ((date.fromisoformat(rng["start"]), date.fromisoformat(rng["end"]))
+              if rng else (None, None))
 
     def loader(sym, minutes):
         if (sym, minutes) not in cache:
-            cache[(sym, minutes)] = load_bars(store, sym, minutes)
+            cache[(sym, minutes)] = load_bars(store, sym, minutes, start=d0, end=d1)
         return cache[(sym, minutes)]
 
     ledger = cfg.reports_dir / "trials.json"
