@@ -25,7 +25,7 @@ def crypto_costs(mean_price: float, fee_bps: float = 5.0) -> CostModel:
 # account-ccy value of one point per 1.0 lot (USD account; USDJPY approximate at ~150)
 FX_ECON = {"EURUSD": (1e-5, 1.0), "GBPUSD": (1e-5, 1.0), "USDJPY": (1e-3, 0.67),
            "XAUUSD": (1e-2, 1.0), "XAGUSD": (1e-3, 5.0)}
-CRYPTO = frozenset({"BTCUSD", "ETHUSD"})
+CRYPTO = frozenset({"BTCUSD", "ETHUSD", "XAUUSDT"})
 
 
 def costs_for(symbol: str, mean_price: float, fee_bps: float = 5.0,

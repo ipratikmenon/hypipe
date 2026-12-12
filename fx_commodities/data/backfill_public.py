@@ -31,7 +31,8 @@ from .store import Store
 logger = logging.getLogger(__name__)
 
 OKX = "https://www.okx.com/api/v5/market/history-candles"
-OKX_MAP = {"BTCUSD": "BTC-USDT", "ETHUSD": "ETH-USDT", "SOLUSD": "SOL-USDT"}
+OKX_MAP = {"BTCUSD": "BTC-USDT", "ETHUSD": "ETH-USDT", "SOLUSD": "SOL-USDT",
+           "XAUUSDT": "XAU-USDT-SWAP"}   # gold perp, 24/7 crypto-style fees; ~20 months of history
 UA = {"User-Agent": "hypipe-backfill/1.0"}
 
 

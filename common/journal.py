@@ -220,6 +220,15 @@ class Journal:
             )
             self._conn.commit()
 
+    def realized_by_symbol(self, session_date: str) -> dict[str, float]:
+        """Realized PnL of positions closed on this UTC date, per symbol."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT symbol_key, SUM(realized_pnl) AS pnl FROM positions"
+                " WHERE ts_close LIKE ? GROUP BY symbol_key", (session_date + "%",)
+            ).fetchall()
+            return {r["symbol_key"]: float(r["pnl"] or 0.0) for r in rows}
+
     def is_halted(self, session_date: str) -> bool:
         return bool(self.get_risk_state(session_date).get("halted"))
 

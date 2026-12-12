@@ -216,7 +216,8 @@ def evaluate_gates(pnl: np.ndarray, cfg: Settings, n_trials: int = 1,
     """The three §10.3 deployment gates + DSR (reported, not gated)."""
     cap = cfg.module_capital
     if len(pnl) < 2:
-        return {"n_trades": int(len(pnl)), "pass_all": False}
+        return {"n_trades": int(len(pnl)), "pass_all": False, "psr": 0.0, "dsr": 0.0,
+                "n_trials": int(n_trials), "gates": {}, "sharpe_per_trade": 0.0}
     ret = pnl / cap
     eq = np.cumsum(pnl)
     dd = float((np.maximum.accumulate(np.concatenate([[0.0], eq]))[1:] - eq).max())
@@ -234,10 +235,14 @@ def evaluate_gates(pnl: np.ndarray, cfg: Settings, n_trials: int = 1,
 def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
                 train_days: int = 60, test_days: int = 10, bars_per_day: int = 288,
                 params: dict | None = None, ledger_path: Path | None = None,
-                record: bool = False, min_events: int = 80) -> dict:
+                record: bool = False, min_events: int = 80,
+                rv_window: int | None = None) -> dict:
     params = {**FROZEN_PARAMS, **(params or {})}
     spec = spec_for(costs, symbol)
-    F = build_features(bars, costs, cfg)
+    if rv_window is None:                # ~6h of bars regardless of bar width
+        width_min = float(np.median(bars["ts_close_ms"] - bars["ts_open_ms"])) / 60_000
+        rv_window = max(6, round(360 / width_min))
+    F = build_features(bars, costs, cfg, rv_window)
     train_n, test_n = train_days * bars_per_day, test_days * bars_per_day
     starts = range(0, len(F) - train_n - test_n + 1, test_n)
     windows, all_pnl, base_pnl, trades_meta = [], [], [], []
@@ -303,7 +308,8 @@ def write_report(report: dict, out_dir: Path) -> Path:
 
 
 def run_universe(symbol_bars: dict, cfg: Settings, costs_map: dict, *,
-                 ledger_path: Path | None = None, record: bool = False, **kw) -> dict:
+                 ledger_path: Path | None = None, record: bool = False,
+                 exp_id: str | None = None, **kw) -> dict:
     """Walk-forward every symbol, then gate the POOLED OOS trades (one trial per
     run). Symbols with per-symbol profit factor < 1.0 are dropped from the live
     universe (REQUIREMENTS §10.3). `kw` goes to walkforward()."""
@@ -322,7 +328,7 @@ def run_universe(symbol_bars: dict, cfg: Settings, costs_map: dict, *,
     live = {"symbols": keep if pooled["pass_all"] else [], "profitable_symbols": keep,
             "dropped_pf_below_1": dropped, "pooled_gates_pass": pooled["pass_all"]}
     if record and ledger_path and len(pooled_pnl) > 1:
-        record_trial(ledger_path, "walkforward_" + "+".join(per), pooled["sharpe_per_trade"],
+        record_trial(ledger_path, exp_id or "walkforward_" + "+".join(per), pooled["sharpe_per_trade"],
                      {"symbols": list(per)})
     return {"per_symbol": per, "pooled": pooled, "live_universe": live,
             "pooled_pnl": pooled_pnl.tolist()}

@@ -6,6 +6,8 @@ idempotent: existing (symbol, ts) bars are never duplicated.
 
 from __future__ import annotations
 
+import uuid
+
 import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -127,6 +129,6 @@ class Store:
         for d, rows in by_date.items():
             out_dir = self.data_root / "ohlcv" / f"symbol={symbol_key}" / f"date={d}"
             out_dir.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%H%M%S%f")
+            stamp = datetime.now(timezone.utc).strftime("%H%M%S%f") + uuid.uuid4().hex[:8]  # unique even within one clock tick (Windows)
             table = pa.Table.from_pylist(rows, schema=schemas.OHLCV)
             pq.write_table(table, out_dir / f"part-{stamp}.parquet")

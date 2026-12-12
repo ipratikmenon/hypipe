@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from types import SimpleNamespace
 import pandas as pd
 import pytest
 
@@ -111,3 +112,22 @@ class TestBackfill:
         assert n1 == 300
         n2 = store.backfill_m1(adapter, "EURUSD", years=1, chunk_bars=100)
         assert n2 == 0     # idempotent — nothing duplicated
+
+
+def test_same_tick_writes_never_overwrite(tmp_path, monkeypatch):
+    """Windows clock ticks are coarse: two writes in one tick must not collide."""
+    import datetime as _dt
+    from fx_commodities.data import store as store_mod
+    fixed = _dt.datetime(2026, 1, 1, 12, 0, 0, tzinfo=_dt.timezone.utc)
+
+    class FrozenDT(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+    monkeypatch.setattr(store_mod, "datetime", FrozenDT)
+    s = Store(tmp_path)
+    mk = lambda ts: SimpleNamespace(ts=ts, open=1, high=1, low=1, close=1, tick_volume=1,
+                                    spread_points=0, real_volume=0)
+    s._write_ohlcv("EURUSD", [mk(1767268800)])
+    s._write_ohlcv("EURUSD", [mk(1767268860)])
+    assert len(s._existing_ts("EURUSD")) == 2

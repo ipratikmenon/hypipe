@@ -1,0 +1,18 @@
+{
+  "id": "G-001",
+  "registered": "2026-12-12",
+  "hypothesis": "At 5m bars round-trip costs are a large share of ATR (break-even p* ~0.75+), so the model correctly abstains and the few trades lose. Wider bars and/or symmetric barriers shrink cost/ATR enough for the model to clear p*.",
+  "data": "Dukascopy 1m, 2025-12-01..2026-12-01 (mid OHLC, real spread)",
+  "symbols": ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
+  "axes": {
+    "bar_minutes": [5, 15, 30],
+    "geometry": {
+      "A": {"pt": 0.8, "sl": 1.6, "max_hold": 60},
+      "B": {"pt": 1.5, "sl": 1.5, "max_hold": 60}
+    }
+  },
+  "fixed": {"train_days": 60, "test_days": 10, "hyperparams": "walkforward.FROZEN_PARAMS", "tier": "NONE"},
+  "n_cells": 6,
+  "notes": "Cell A@5m reproduces ledger trial #1 and is counted again (conservative). Windows are day-based, so every cell sees the same calendar OOS span; bars_per_day = 1440/bar_minutes.",
+  "selection_rule": "A cell is a deployment candidate only if its POOLED gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95) AND its DSR >= 0.5, where DSR uses n_trials = ledger_prior + 6 and var_sr = variance of the 6 cell per-trade Sharpes. Pick the highest DSR. If none qualify, the result is NULL; no cells may be added to G-001 afterwards (a new grid needs a new id and counts as more trials)."
+}

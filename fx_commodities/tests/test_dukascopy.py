@@ -56,3 +56,9 @@ def test_unknown_symbol_and_costs():
     assert c.point == 1e-5 and c.commission_per_lot_side == 3.5
     assert spec_for(c, "EURUSD").volume_min == 0.01
     assert costs_for("BTCUSD", 60000).commission_per_lot_side == pytest.approx(30.0)
+
+
+def test_xauusdt_perp_is_mapped_with_crypto_costs():
+    from fx_commodities.data.backfill_public import OKX_MAP
+    assert OKX_MAP["XAUUSDT"] == "XAU-USDT-SWAP"
+    assert costs_for("XAUUSDT", 3700.0).commission_per_lot_side == pytest.approx(3700 * 5 / 1e4)

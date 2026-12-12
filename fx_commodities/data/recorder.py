@@ -12,6 +12,8 @@ files with invalid footers are quarantined at startup.
 
 from __future__ import annotations
 
+import uuid
+
 import json
 import logging
 import signal
@@ -58,7 +60,7 @@ class ParquetSink:
                 continue
             out_dir = self.data_root / table / f"symbol={symbol}" / f"date={date}"
             out_dir.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%H%M%S%f")
+            stamp = datetime.now(timezone.utc).strftime("%H%M%S%f") + uuid.uuid4().hex[:8]  # unique even within one clock tick (Windows)
             path = out_dir / f"part-{stamp}.parquet"
             tmp = path.with_suffix(".parquet.tmp")
             table_obj = pa.Table.from_pylist(rows, schema=schemas.TABLES[table])
