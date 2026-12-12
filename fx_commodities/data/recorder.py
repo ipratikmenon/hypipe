@@ -92,10 +92,12 @@ class Recorder:
     def __init__(self, adapter: BrokerAdapter, tick_symbols: list[str],
                  dom_symbols: list[str], data_root: Path,
                  flush_interval_s: int = 60,
-                 heartbeat_path: Path | None = None):
+                 heartbeat_path: Path | None = None,
+                 stats_symbols: list[str] | None = None):
         self.adapter = adapter
         self.tick_symbols = tick_symbols
         self.dom_symbols = dom_symbols
+        self.stats_symbols = stats_symbols or []     # adapter must offer stream_stats()
         self.sink = ParquetSink(data_root)
         self.flush_interval_s = flush_interval_s
         self.heartbeat_path = heartbeat_path or (Path(data_root) / "heartbeat.json")
@@ -128,7 +130,25 @@ class Recorder:
                     "price": l.price, "volume": l.volume,
                 })
 
+    def on_stat(self, row: dict) -> None:
+        full = {"ts_ms": 0, "symbol_key": "", "kind": "", "mark": float("nan"),
+                "index_px": float("nan"), "funding": float("nan"), "next_funding_ms": 0,
+                "oi": float("nan"), "liq_side": 0, "liq_qty": float("nan"),
+                "liq_price": float("nan"), **row}
+        self.sink.add("perp_stats", full["symbol_key"], full["ts_ms"], full)
+
     # ── threads ───────────────────────────────────────────────────────────
+
+    def _stats_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                for row in self.adapter.stream_stats(self.stats_symbols):
+                    self.on_stat(row)
+                    if self._stop.is_set():
+                        break
+            except Exception as exc:
+                alert("WARN", "stats stream died — restarting", error=str(exc))
+                time.sleep(5)
 
     def _tick_loop(self) -> None:
         while not self._stop.is_set():
@@ -192,6 +212,8 @@ class Recorder:
             threading.Thread(target=self._dom_loop, name="dom", daemon=True),
             threading.Thread(target=self._flush_loop, name="flush", daemon=True),
         ]
+        if self.stats_symbols:
+            threads.append(threading.Thread(target=self._stats_loop, name="stats", daemon=True))
         for t in threads:
             t.start()
         logger.info("recorder running: ticks=%s dom=%s",

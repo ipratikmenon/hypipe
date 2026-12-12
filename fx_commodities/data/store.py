@@ -58,6 +58,10 @@ class Store:
                  date_to: date) -> pd.DataFrame:
         return self._read("dom", symbol_key, date_from, date_to)
 
+    def read_perp_stats(self, symbol_key: str, date_from: date,
+                        date_to: date) -> pd.DataFrame:
+        return self._read("perp_stats", symbol_key, date_from, date_to)
+
     def read_ohlcv(self, symbol_key: str, date_from: date,
                    date_to: date) -> pd.DataFrame:
         return self._read("ohlcv", symbol_key, date_from, date_to)

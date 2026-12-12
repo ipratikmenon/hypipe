@@ -40,4 +40,21 @@ OHLCV = pa.schema([
     ("real_volume", pa.int64()),
 ])
 
-TABLES = {"ticks": TICKS, "dom": DOM, "ohlcv": OHLCV}
+# Perpetual-futures state that spot/FX lack. One row per event; fields not
+# relevant to `kind` are NaN. kind: "mark" (mark/index/funding, ~1 s),
+# "liq" (a forced liquidation), "oi" (open interest poll).
+PERP_STATS = pa.schema([
+    ("ts_ms", pa.int64()),
+    ("symbol_key", pa.string()),
+    ("kind", pa.string()),
+    ("mark", pa.float64()),
+    ("index_px", pa.float64()),
+    ("funding", pa.float64()),         # current funding rate (fraction per interval)
+    ("next_funding_ms", pa.int64()),
+    ("oi", pa.float64()),              # open interest, base units
+    ("liq_side", pa.int8()),           # -1 = long liquidated (forced SELL), +1 = short liquidated
+    ("liq_qty", pa.float64()),
+    ("liq_price", pa.float64()),
+])
+
+TABLES = {"ticks": TICKS, "dom": DOM, "ohlcv": OHLCV, "perp_stats": PERP_STATS}
