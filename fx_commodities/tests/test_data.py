@@ -42,7 +42,7 @@ class TestSink:
         sink.add("ticks", "EURUSD", next_day, _tick_row(next_day, "EURUSD"))
         sink.add("ticks", "XAUUSD", TS_MS, _tick_row(TS_MS, "XAUUSD"))
         sink.flush()
-        dirs = {str(p.relative_to(tmp_path)).rsplit("/", 1)[0]
+        dirs = {p.relative_to(tmp_path).as_posix().rsplit("/", 1)[0]
                 for p in tmp_path.rglob("part-*.parquet")}
         assert f"ticks/symbol=EURUSD/date={utc_date_str(TS_MS)}" in dirs
         assert f"ticks/symbol=EURUSD/date={utc_date_str(next_day)}" in dirs

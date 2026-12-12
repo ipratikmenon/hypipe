@@ -456,3 +456,15 @@ digests §9.4, gates §10.3, confirmation study §9.1b, regime §8.3, drift §8.
       <span class="qty r">${a??""}</span></div>`;
   }).join("");
 </script>
+
+<script>
+  // When served by dashboard.py, show live journal/report status over the demo payload.
+  if (location.protocol.startsWith("http")) fetch("/api/state").then(r => r.json()).then(st => {
+    const b = document.createElement("div");
+    b.style.cssText = "padding:6px 14px;font:12px monospace;background:#12301f;color:#9be3b0";
+    const open = (st.open_positions||[]).length, rep = Object.keys(st.reports||{}).length;
+    b.textContent = `LIVE /api/state · ${st.ts} · open positions: ${open} · reports: ${rep}` +
+      (st.risk ? ` · halted: ${st.risk.halted ? "YES" : "no"} · trades today: ${st.risk.trade_count}` : " · no journal");
+    document.body.prepend(b);
+  }).catch(() => {});
+</script>

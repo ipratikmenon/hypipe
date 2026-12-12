@@ -1,0 +1,292 @@
+"""Walk-forward evaluation with deployment gates (REQUIREMENTS.md §10.3).
+
+Per window: fit the primary on the train slice (purged-CV out-of-fold p_up for
+the meta stage), build meta-labelled events, fit the meta model on the early
+events, isotonic-calibrate and conformal-calibrate on later held-out events,
+then trade the untouched test slice through the SAME decide() as live.
+Hyperparameters are FROZEN (never tuned here), so a run costs one trial.
+
+    python -m fx_commodities.backtest.walkforward --synthetic
+    python -m fx_commodities.backtest.walkforward --symbol BTCUSD
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..config import Settings, load_settings
+from ..execution.risk import size  # noqa: F401  (re-exported for callers)
+from ..model.conformal import conformal_quantile, ece, fit_isotonic
+from ..model.dataset import (average_uniqueness, build_dataset, purged_kfold_indices,
+                             time_decay_weights)
+from ..model.ensemble import decide
+from ..model.frac_diff import ffd_features, select_d
+from ..model.kalman import kalman_trend
+from ..model.labeling import triple_barrier_labels
+from ..model.meta import meta_features, meta_labels, primary_events, train_meta
+from ..model.regime import variance_ratio_features
+from ..model.train import train_primary
+from .baseline import DemaBaseline
+from .common import crypto_costs, load_bars, spec_for, synthetic_bars, synthetic_costs
+from .engine import Backtester, Order
+from .stats import dsr, ledger_stats, psr, record_trial, sharpe
+
+log = logging.getLogger(__name__)
+
+FEATURES = ["adx", "atr_pct", "d_dema10", "d_dema20", "d_dema95", "dema_slope",
+            "ret_1", "ret_5", "ret_20", "vr_10", "kf_velocity_z", "ffd_price_z",
+            "mod_sin", "mod_cos", "in_london", "in_ny", "spread_atr"]
+
+FROZEN_PARAMS = dict(n_estimators=150, min_child_samples=100)
+GATE_PF, GATE_DD_FRAC, GATE_PSR = 1.1, 0.10, 0.95
+
+
+def build_features(bars: pd.DataFrame, costs, cfg: Settings) -> pd.DataFrame:
+    """Causal feature frame (every column uses only data up to its own bar)."""
+    f = bars.reset_index(drop=True).copy()
+    c, atr = f["close"], f["atr"]
+    f["atr_pct"] = atr / c
+    for n in (10, 20, 95):
+        f[f"d_dema{n}"] = (c - f[f"dema_{n}"]) / atr
+    f["dema_slope"] = (f["dema_10"] - f["dema_10"].shift(3)) / atr
+    lr = np.log(c / c.shift(1))
+    for k in (1, 5, 20):
+        f[f"ret_{k}"] = np.log(c / c.shift(k)) / (atr / c)
+    f["vr_10"] = variance_ratio_features(c, q=10, window=200)["vr_10"]
+    f["kf_velocity_z"] = kalman_trend(np.log(c), cfg.kalman_q, cfg.kalman_r)["kf_velocity_z"]
+    sp = f["spread_mean_points"]
+    # live round-trip cost in ATR units: spread + slippage (both sides) + commission
+    commission_px = 2 * costs.commission_per_lot_side * costs.point / costs.tick_value_per_lot
+    f["spread_atr"] = ((sp + 2 * costs.slippage_points) * costs.point + commission_px) / atr
+    f["spread_pct"] = sp * costs.point / c * 100
+    f["spread_z"] = (sp - sp.rolling(200, min_periods=50).mean()) / sp.rolling(200, min_periods=50).std()
+    f["l0_dir"] = np.where(f["cross_up"] & (c > f["dema_95"]), 1,
+                           np.where(f["cross_down"] & (c < f["dema_95"]), -1, 0))
+    f["_lr"] = lr
+    return f
+
+
+def _predict(model, F: pd.DataFrame) -> pd.Series:
+    ok = F[FEATURES].notna().all(axis=1)
+    out = pd.Series(np.nan, index=F.index)
+    if ok.any():
+        out[ok] = model.predict_proba(F.loc[ok, FEATURES])[:, 1]
+    return out
+
+
+def _sample_touch(meta: pd.DataFrame) -> np.ndarray:
+    """Map bar-position t_touch to sample-index space for purging."""
+    t0 = meta["t0"].to_numpy()
+    return np.searchsorted(t0, meta["t_touch"].to_numpy(), side="right") - 1
+
+
+def fit_window(train: pd.DataFrame, cfg: Settings, params: dict, min_events: int = 80):
+    """Returns dict(primary, meta, iso, q_hat, ece, n_events) or None if too thin."""
+    labels = triple_barrier_labels(train, train["atr"], cfg.pt_mult, cfg.sl_mult,
+                                   cfg.max_hold_bars)
+    X, y, w, meta = build_dataset(train, labels, FEATURES)
+    if len(X) < 300 or y.nunique() < 2:
+        return None
+    t_touch_s = _sample_touch(meta)
+    oof = pd.Series(np.nan, index=train.index)
+    for tr, te in purged_kfold_indices(len(X), t_touch_s, 3, cfg.embargo_pct):
+        if len(tr) < 100 or y.iloc[tr].nunique() < 2:
+            continue
+        m = train_primary(X.iloc[tr], y.iloc[tr], w.iloc[tr], params)
+        oof.iloc[X.index[te]] = m.predict_proba(X.iloc[te])[:, 1]
+    primary = train_primary(X, y, w, params)
+
+    ev = primary_events(train, oof, cfg.primary_delta, train["l0_dir"])
+    ml = meta_labels(train, train["atr"], ev, cfg.pt_mult, cfg.sl_mult, cfg.max_hold_bars)
+    keep = ml["m"].notna() & train.loc[ev.index, FEATURES].notna().all(axis=1)
+    ev, ml = ev[keep.to_numpy()], ml[keep.to_numpy()]
+    if len(ev) < min_events:
+        return None
+    XM = meta_features(train.loc[ev.index, FEATURES], oof, ev)
+    pos = ev["pos"].to_numpy()
+    u = average_uniqueness(pos, ml["t_touch"].to_numpy()) * time_decay_weights(len(ev))
+    n_cal = max(int(len(ev) * 0.3), 30)
+    cal_start = len(ev) - n_cal
+    fit_mask = ml["t_touch"].to_numpy() < pos[cal_start]       # purge into the cal block
+    fit_mask[cal_start:] = False
+    if fit_mask.sum() < 40 or ml["m"].iloc[:cal_start][fit_mask[:cal_start]].nunique() < 2:
+        return None
+    meta_model = train_meta(XM[fit_mask], ml["m"][fit_mask], u[fit_mask], params)
+    p_cal = meta_model.predict_proba(XM.iloc[cal_start:])[:, 1]
+    m_cal = ml["m"].iloc[cal_start:].to_numpy()
+    k = len(p_cal) // 2
+    iso = fit_isotonic(p_cal[:k], m_cal[:k])
+    p2 = iso.predict(p_cal[k:])
+    q_hat = conformal_quantile(p2, m_cal[k:], cfg.conformal_eps)
+    return {"primary": primary, "meta": meta_model, "iso": iso, "q_hat": q_hat,
+            "ece": ece(p2, m_cal[k:]), "n_events": len(ev)}
+
+
+class MLStrategy:
+    """Replays decide() on a test slice using precomputed model outputs."""
+    warmup = 0
+
+    def __init__(self, test: pd.DataFrame, p_up: pd.Series, p_hat: dict, q_hat: float,
+                 cfg: Settings, spec, tier: str = "NONE"):
+        self.rows = test.to_dict("records")
+        self.p_up, self.p_hat, self.q_hat = p_up.to_numpy(), p_hat, q_hat
+        self.cfg, self.spec, self.tier = cfg, spec, tier
+        self.decisions: list = []
+
+    def on_bar_close(self, i: int, bars: pd.DataFrame) -> Order | None:
+        ph = self.p_hat.get(i)
+        if ph is None or not np.isfinite(self.p_up[i]):
+            return None
+        r = self.rows[i]
+        d = decide(r, float(self.p_up[i]), ph, self.q_hat, self.spec, self.cfg,
+                   l0_dir=int(r["l0_dir"]), tier=self.tier, price=r["close"],
+                   atr=r["atr"], har_atr=r["atr"])
+        if d.action == "HOLD":
+            return None
+        self.decisions.append(d)
+        return Order("LONG" if d.direction > 0 else "SHORT", stop_loss=d.sl, target=d.tp,
+                     lots=d.lots, tag="ml", meta={"p_hat": d.p_hat, "edge": d.edge})
+
+
+def _slice_p_hat(fit: dict, test: pd.DataFrame, cfg: Settings):
+    p_up = _predict(fit["primary"], test)
+    ev = primary_events(test, p_up, cfg.primary_delta, test["l0_dir"])
+    ev = ev[test.loc[ev.index, FEATURES].notna().all(axis=1).to_numpy()]
+    p_hat = {}
+    if len(ev):
+        XM = meta_features(test.loc[ev.index, FEATURES], p_up, ev)
+        raw = fit["meta"].predict_proba(XM)[:, 1]
+        p_hat = dict(zip(ev["pos"].to_numpy().tolist(), fit["iso"].predict(raw).tolist()))
+    return p_up, p_hat
+
+
+def _pf(pnl: np.ndarray) -> float:
+    gl = -pnl[pnl < 0].sum()
+    return float(pnl[pnl > 0].sum() / gl) if gl > 0 else (float("inf") if pnl.sum() > 0 else 0.0)
+
+
+def evaluate_gates(pnl: np.ndarray, cfg: Settings, n_trials: int = 1,
+                   var_sr: float = 0.0) -> dict:
+    """The three §10.3 deployment gates + DSR (reported, not gated)."""
+    cap = cfg.module_capital
+    if len(pnl) < 2:
+        return {"n_trades": int(len(pnl)), "pass_all": False}
+    ret = pnl / cap
+    eq = np.cumsum(pnl)
+    dd = float((np.maximum.accumulate(np.concatenate([[0.0], eq]))[1:] - eq).max())
+    pf, p = _pf(pnl), psr(ret, 0.0)
+    out = {"n_trades": int(len(pnl)), "net_pnl": float(pnl.sum()),
+           "profit_factor_after_costs": pf, "max_dd_frac": dd / cap, "psr": p,
+           "dsr": dsr(ret, max(n_trials, 1), var_sr), "sharpe_per_trade": sharpe(ret),
+           "n_trials": int(n_trials)}
+    out["gates"] = {"pf>=1.1": pf >= GATE_PF, "max_dd<=10%": dd / cap <= GATE_DD_FRAC,
+                    "psr>=0.95": p >= GATE_PSR}
+    out["pass_all"] = all(out["gates"].values())
+    return out
+
+
+def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
+                train_days: int = 60, test_days: int = 10, bars_per_day: int = 288,
+                params: dict | None = None, ledger_path: Path | None = None,
+                record: bool = False, min_events: int = 80) -> dict:
+    params = {**FROZEN_PARAMS, **(params or {})}
+    spec = spec_for(costs, symbol)
+    F = build_features(bars, costs, cfg)
+    train_n, test_n = train_days * bars_per_day, test_days * bars_per_day
+    starts = range(0, len(F) - train_n - test_n + 1, test_n)
+    windows, all_pnl, base_pnl, trades_meta = [], [], [], []
+    for wi, a in enumerate(starts):
+        b, c = a + train_n, a + train_n + test_n
+        tr = F.iloc[a:b].reset_index(drop=True)
+        te = F.iloc[b:c].reset_index(drop=True)
+        d = select_d(np.log(tr["close"]), cfg.ffd_adf_alpha)
+        ffd = ffd_features(F["close"], d)
+        tr = tr.assign(ffd_price_z=ffd["ffd_price_z"].iloc[a:b].to_numpy())
+        te = te.assign(ffd_price_z=ffd["ffd_price_z"].iloc[b:c].to_numpy())
+        fit = fit_window(tr, cfg, params, min_events)
+        if fit is None:
+            windows.append({"window": wi, "skipped": "too few events/samples"})
+            continue
+        p_up, p_hat = _slice_p_hat(fit, te, cfg)
+        strat = MLStrategy(te, p_up, p_hat, fit["q_hat"], cfg, spec)
+        res = Backtester(te, costs, cfg.max_hold_bars).run(strat)
+        pnl = np.array([t.pnl for t in res.trades])
+        base = DemaBaseline(cfg.pt_mult, cfg.sl_mult, lots=0.01)
+        base.warmup = 0
+        bres = Backtester(te, costs, cfg.max_hold_bars).run(base)
+        bpnl = np.array([t.pnl for t in bres.trades])
+        all_pnl.extend(pnl.tolist())
+        base_pnl.extend(bpnl.tolist())
+        windows.append({"window": wi, "d": d, "q_hat": fit["q_hat"], "ece": fit["ece"],
+                        "n_train_events": fit["n_events"], "n_trades": len(pnl),
+                        "net_pnl": float(pnl.sum()) if len(pnl) else 0.0,
+                        "profit_factor": _pf(pnl) if len(pnl) else None})
+    n_prev, var_sr = ledger_stats(ledger_path) if ledger_path else (0, 0.0)
+    pnl_arr = np.array(all_pnl)
+    agg = evaluate_gates(pnl_arr, cfg, n_prev + 1, var_sr)
+    report = {"symbol": symbol, "params_frozen": params, "windows": windows,
+              "n_windows_run": sum(1 for w in windows if "skipped" not in w),
+              "aggregate": agg,
+              "baseline_dema_pf": _pf(np.array(base_pnl)) if base_pnl else None,
+              "pnl": all_pnl}
+    if record and ledger_path and len(pnl_arr) > 1:
+        record_trial(ledger_path, f"walkforward_{symbol}", agg["sharpe_per_trade"],
+                     {"symbol": symbol})
+    return report
+
+
+def write_report(report: dict, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"walkforward_{report['symbol']}"
+    slim = {k: v for k, v in report.items() if k != "pnl"}
+    (out_dir / f"{stem}.json").write_text(json.dumps(slim, indent=2, default=str))
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(figsize=(8, 3))
+        ax.plot(np.cumsum(report["pnl"]))
+        ax.set_title(f"{report['symbol']} OOS equity (net of costs)")
+        fig.savefig(out_dir / f"{stem}.png", dpi=100, bbox_inches="tight")
+        plt.close(fig)
+    except ImportError:
+        log.warning("matplotlib missing — equity PNG skipped")
+    return out_dir / f"{stem}.json"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--symbol", default="BTCUSD")
+    ap.add_argument("--synthetic", action="store_true")
+    ap.add_argument("--train-days", type=int, default=60)
+    ap.add_argument("--test-days", type=int, default=10)
+    ap.add_argument("--fee-bps", type=float, default=5.0)
+    ap.add_argument("--no-record", action="store_true", help="do not increment trial ledger")
+    a = ap.parse_args()
+    cfg = load_settings()
+    if a.synthetic:
+        bars, costs, sym = synthetic_bars(288 * 100), synthetic_costs(), "SYNTH"
+        td, sd = 40, 10
+        cfg = replace(cfg, capital_total=1000.0)
+    else:
+        from ..data.store import Store
+        bars = load_bars(Store(cfg.data_root), a.symbol)
+        costs, sym = crypto_costs(float(bars["close"].mean()), a.fee_bps), a.symbol
+        td, sd = a.train_days, a.test_days
+    ledger = None if a.synthetic else cfg.reports_dir / "trials.json"
+    rep = walkforward(bars, cfg, costs, sym, td, sd, ledger_path=ledger,
+                      record=not a.no_record and ledger is not None)
+    path = write_report(rep, cfg.reports_dir)
+    print(json.dumps({k: v for k, v in rep.items() if k not in ("pnl", "windows")}, indent=2, default=str))
+    print("report:", path)
+
+
+if __name__ == "__main__":
+    main()
