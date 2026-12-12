@@ -35,7 +35,7 @@ from ..model.meta import meta_features, meta_labels, primary_events, train_meta
 from ..model.regime import RegimeHMM, variance_ratio_features
 from ..model.train import train_primary
 from .baseline import DemaBaseline
-from .common import crypto_costs, load_bars, spec_for, synthetic_bars, synthetic_costs
+from .common import costs_for, crypto_costs, load_bars, spec_for, synthetic_bars, synthetic_costs
 from .engine import Backtester, Order
 from .stats import dsr, ledger_stats, psr, record_trial, sharpe
 
@@ -358,7 +358,7 @@ def main() -> None:
         from ..data.store import Store
         store = Store(cfg.data_root)
         sb = {s: load_bars(store, s) for s in [x.strip().upper() for x in a.symbol.split(",")]}
-        cm = {s: crypto_costs(float(b["close"].mean()), a.fee_bps) for s, b in sb.items()}
+        cm = {s: costs_for(s, float(b["close"].mean()), a.fee_bps) for s, b in sb.items()}
         td, sd = a.train_days, a.test_days
     rep = run_universe(sb, cfg, cm, ledger_path=ledger, record=record,
                        train_days=td, test_days=sd)

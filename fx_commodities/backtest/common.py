@@ -22,9 +22,29 @@ def crypto_costs(mean_price: float, fee_bps: float = 5.0) -> CostModel:
                      slippage_points=2.0)
 
 
+# account-ccy value of one point per 1.0 lot (USD account; USDJPY approximate at ~150)
+FX_ECON = {"EURUSD": (1e-5, 1.0), "GBPUSD": (1e-5, 1.0), "USDJPY": (1e-3, 0.67),
+           "XAUUSD": (1e-2, 1.0), "XAGUSD": (1e-3, 5.0)}
+CRYPTO = frozenset({"BTCUSD", "ETHUSD"})
+
+
+def costs_for(symbol: str, mean_price: float, fee_bps: float = 5.0,
+              commission_per_lot_side: float = 3.5) -> CostModel:
+    """Crypto: bps fee on notional. FX/metals: MT5-style per-lot commission."""
+    if symbol in CRYPTO:
+        return crypto_costs(mean_price, fee_bps)
+    if symbol not in FX_ECON:
+        raise SystemExit(f"no cost model for {symbol}; add it to FX_ECON")
+    point, tv = FX_ECON[symbol]
+    return CostModel(point=point, tick_value_per_lot=tv,
+                     commission_per_lot_side=commission_per_lot_side, slippage_points=2.0)
+
+
 def spec_for(costs: CostModel, symbol: str = "SYM") -> SymbolSpec:
+    crypto = symbol in CRYPTO or symbol.startswith("SYN")
+    vmin, vstep = (0.001, 0.001) if crypto else (0.01, 0.01)
     return SymbolSpec(symbol, 2, costs.point, costs.point, costs.tick_value_per_lot,
-                      1.0, 0.001, 100.0, 0.001, 0, 0, 0.0, 0.0, 4, ("IOC",), 0)
+                      1.0, vmin, 100.0, vstep, 0, 0, 0.0, 0.0, 4, ("IOC",), 0)
 
 
 def load_bars(store, symbol: str, minutes: int = 5, days: int = 400) -> pd.DataFrame:
