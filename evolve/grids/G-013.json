@@ -1,0 +1,19 @@
+{
+  "id": "G-013",
+  "registered": "2026-12-13",
+  "kind": "one-shot sealed-holdout confirmation (single cell, single threshold)",
+  "hypothesis": "The BTC design-B 240-minute cell with funding/basis and cross-asset features (G-012, corrected) has positive expectancy after maker fees out of sample. Dev evidence: threshold 0.70, 320 trades, gross +4.9 bps (95% CI -2.8..+12.5), break-even maker fee +1.3 bps. This is a lead, not a finding: the CI includes zero.",
+  "symbol": "BTCUSDT",
+  "design": {"name": "B", "tp_sigma": 1.0, "sl_sigma": 1.0},
+  "horizon": 240,
+  "extra": true,
+  "threshold": 0.70,
+  "threshold_note": "0.70 is the top of the pre-registered G-012 curve. 0.75 (post-hoc, better on dev) is NOT the decision threshold; it is reported descriptively only.",
+  "holdout": {"start": "2026-08-01", "end": "2026-11-30", "note": "Monthly klines exist through Nov; Dec 1-11 daily klines not downloaded. First and only read of this window."},
+  "model": "identical to G-010..G-012: LightGBM per direction, isotonic calibration on the last 20% of each training window, monthly walk-forward, train_months 6, 1-day embargo + H-minute label overlap. Training windows end before each test month, so no holdout month is tested by a model that saw its own outcomes.",
+  "sample_every": 5,
+  "costs": {"taker_bps": 5.0, "maker_bps": 2.0, "slip_bps": 0.5},
+  "gate": {"min_trades": 150, "maker_expectancy": "> 0 bps", "also_report": ["gross CI95", "break-even maker fee", "taker expectancy", "by-month gross"]},
+  "decision": "PASS only if the threshold-0.70 run has >= 150 trades AND mean maker-net > 0. Otherwise FAIL and this lead is closed. No threshold, feature or horizon is changed after seeing the result; the holdout is spent after this run.",
+  "trials": "1"
+}

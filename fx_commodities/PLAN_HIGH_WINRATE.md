@@ -202,3 +202,22 @@ Prediction panel: `model/predictor.py` + `/api/predict` + a card on `/chart`. Tr
 long/short probability with LightGBM `pred_contrib` summed per feature group. Train with
 `python -m fx_commodities.model.predictor --train`. It is a decision aid, not a validated signal.
 
+## Sealed-holdout result: G-013 - FAIL, 2026-12-13 (holdout now spent)
+
+Pre-registered in `evolve/grids/G-013.json`: BTC, design B, 240m, +fd/xa features, decision threshold
+0.70, holdout 2026-08-01..2026-11-30 (Dec 1-11 klines not downloaded). Pass = >= 150 trades and
+maker-net > 0. Report: `reports/G-013.json`. Ledger now 75 trials.
+
+| Threshold | Trades | Win | Gross (95% CI) | Maker-net |
+|---|---|---|---|---|
+| 0.50 | 108 | 38.0% | -5.6 bps (-18.0..+6.5) | -11.7 bps |
+| 0.70 (decision) | 2 | 0% | +15.4 (2 trades) | +7.9 (meaningless) |
+
+- The calibrated confidence that reached 0.70 on dev almost never occurred out of sample (2 trades in
+  4 months), so the minimum-trade condition failed. Even at the looser 0.50 the cell lost money
+  (gross -5.6 bps), opposite to the dev estimate of +1.0.
+- Base rates held (29%/31%), so the market regime was comparable; the model's ranking did not carry over.
+- The dev lead (+4.9 bps gross, CI including zero) was most plausibly selection noise after 75 trials.
+- Rule from the pre-registration: no retuning after seeing this. The holdout window is spent; any
+  further test needs fresh forward data (recorder / paper trading).
+
