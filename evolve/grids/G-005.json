@@ -1,0 +1,167 @@
+{
+  "id": "G-005",
+  "registered": "2026-12-13",
+  "hypothesis": "G-004's default supply/demand rules are sound but too strict to trade often (about 8 setups per symbol-year at 15m). Looser zone definitions (smaller impulse, wider base) and the finer 5-minute timeframe should raise trade count; the question is whether the edge survives costs when it does. Only zone-definition and timeframe axes are tuned; stop, target, cost and filter rules stay at the G-004 defaults.",
+  "datasets": [
+    {
+      "symbol": "EURUSD",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "GBPUSD",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "USDJPY",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "XAUUSD",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "BTCUSDT-PERP",
+      "source": "orderflow",
+      "start": "2025-12-11",
+      "end": "2026-07-31"
+    },
+    {
+      "symbol": "XAUUSDT-PERP",
+      "source": "orderflow",
+      "start": "2025-12-11",
+      "end": "2026-07-31"
+    }
+  ],
+  "holdout_datasets": [
+    {
+      "symbol": "EURUSD",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "GBPUSD",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "USDJPY",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "XAUUSD",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "BTCUSDT-PERP",
+      "source": "orderflow",
+      "start": "2026-08-01",
+      "end": "2026-12-11"
+    },
+    {
+      "symbol": "XAUUSDT-PERP",
+      "source": "orderflow",
+      "start": "2026-08-01",
+      "end": "2026-12-11"
+    }
+  ],
+  "n_cells": 8,
+  "fixed": "tp_r 2.0, min_rr 1.2, sl_buf 0.1 ATR, stop 0.3-2.5 ATR, cost_frac 0.25, no trend filter, base_max 3, zone_max 1.5 ATR, max_age 300 bars; max_hold = 24h of bars (288 at 5m, 96 at 15m).",
+  "costs": "Same as G-004.",
+  "cells": [
+    {
+      "cell_id": "G-005/5m/imp1.0/base0.7",
+      "bar_minutes": 5,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 0.7
+      },
+      "rules": {},
+      "max_hold": 288
+    },
+    {
+      "cell_id": "G-005/5m/imp1.0/base1.0",
+      "bar_minutes": 5,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {},
+      "max_hold": 288
+    },
+    {
+      "cell_id": "G-005/5m/imp1.5/base0.7",
+      "bar_minutes": 5,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 0.7
+      },
+      "rules": {},
+      "max_hold": 288
+    },
+    {
+      "cell_id": "G-005/5m/imp1.5/base1.0",
+      "bar_minutes": 5,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {},
+      "max_hold": 288
+    },
+    {
+      "cell_id": "G-005/15m/imp1.0/base0.7",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 0.7
+      },
+      "rules": {},
+      "max_hold": 96
+    },
+    {
+      "cell_id": "G-005/15m/imp1.0/base1.0",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {},
+      "max_hold": 96
+    },
+    {
+      "cell_id": "G-005/15m/imp1.5/base0.7",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 0.7
+      },
+      "rules": {},
+      "max_hold": 96
+    },
+    {
+      "cell_id": "G-005/15m/imp1.5/base1.0",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {},
+      "max_hold": 96
+    }
+  ],
+  "selection_rule": "DEV: candidate only if pooled gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95), DSR>=0.5 with n_trials = ledger_prior + 8, AND at least 300 pooled trades (G-004 showed fewer is uninformative). Highest DSR wins; none => NULL and the holdout stays sealed. HOLDOUT: run the single selected cell once on holdout_datasets; same three gates with n_trials = prior + 8 + 1. No further variants against this holdout."
+}

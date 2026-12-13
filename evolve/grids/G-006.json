@@ -1,0 +1,200 @@
+{
+  "id": "G-006",
+  "registered": "2026-12-13",
+  "hypothesis": "The user wants high reward-to-risk. G-005's best cell (15m, impulse 1.5, base 1.0) was near break-even at 2R with a 40% win rate. Wider targets (3R, 5R) need only 25%/17% to break even before costs, and a DEMA-95 trend filter may keep the win rate up by trading zones only with the trend. min_rr is set to 0.8 x target so the opposing-zone cap cannot quietly shrink the target back to a low R.",
+  "datasets": [
+    {
+      "symbol": "EURUSD",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "GBPUSD",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "USDJPY",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "XAUUSD",
+      "source": "lake",
+      "start": "2023-12-01",
+      "end": "2025-11-30"
+    },
+    {
+      "symbol": "BTCUSDT-PERP",
+      "source": "orderflow",
+      "start": "2025-12-11",
+      "end": "2026-07-31"
+    },
+    {
+      "symbol": "XAUUSDT-PERP",
+      "source": "orderflow",
+      "start": "2025-12-11",
+      "end": "2026-07-31"
+    }
+  ],
+  "holdout_datasets": [
+    {
+      "symbol": "EURUSD",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "GBPUSD",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "USDJPY",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "XAUUSD",
+      "source": "lake",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    },
+    {
+      "symbol": "BTCUSDT-PERP",
+      "source": "orderflow",
+      "start": "2026-08-01",
+      "end": "2026-12-11"
+    },
+    {
+      "symbol": "XAUUSDT-PERP",
+      "source": "orderflow",
+      "start": "2026-08-01",
+      "end": "2026-12-11"
+    }
+  ],
+  "n_cells": 8,
+  "fixed": "15m bars, base_range 1.0 ATR, base_max 3, zone_max 1.5 ATR, max_age 300, sl_buf 0.1 ATR, stop 0.3-2.5 ATR, cost_frac 0.25; max_hold 192 bars (48h).",
+  "costs": "Same as G-004.",
+  "min_trades": 200,
+  "cells": [
+    {
+      "cell_id": "G-006/tp3R/imp1.0/trend-none",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 3.0,
+        "min_rr": 2.4,
+        "trend": "none"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp3R/imp1.0/trend-dema",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 3.0,
+        "min_rr": 2.4,
+        "trend": "dema"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp3R/imp1.5/trend-none",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 3.0,
+        "min_rr": 2.4,
+        "trend": "none"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp3R/imp1.5/trend-dema",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 3.0,
+        "min_rr": 2.4,
+        "trend": "dema"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp5R/imp1.0/trend-none",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 5.0,
+        "min_rr": 4.0,
+        "trend": "none"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp5R/imp1.0/trend-dema",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 5.0,
+        "min_rr": 4.0,
+        "trend": "dema"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp5R/imp1.5/trend-none",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 5.0,
+        "min_rr": 4.0,
+        "trend": "none"
+      },
+      "max_hold": 192
+    },
+    {
+      "cell_id": "G-006/tp5R/imp1.5/trend-dema",
+      "bar_minutes": 15,
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 5.0,
+        "min_rr": 4.0,
+        "trend": "dema"
+      },
+      "max_hold": 192
+    }
+  ],
+  "selection_rule": "DEV: candidate only if pooled gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95), DSR>=0.5 with n_trials = ledger_prior + 8, AND >=200 pooled trades (lower than G-005 because high-R systems trade less; the PSR gate still penalises small samples). Highest DSR wins; none => NULL. HOLDOUT: single selected cell, once; n_trials = prior + 8 + 1."
+}
