@@ -221,3 +221,20 @@ maker-net > 0. Report: `reports/G-013.json`. Ledger now 75 trials.
 - Rule from the pre-registration: no retuning after seeing this. The holdout window is spent; any
   further test needs fresh forward data (recorder / paper trading).
 
+## Forward paper trading: G-014 (set up 2026-12-13)
+
+Spec `evolve/grids/G-014.json`; code `fx_commodities/paper_forward.py`; outputs in `reports/forward/`.
+- Frozen model: BTC design B 240m with fd/xa features, trained once on 2026-06-01..2026-11-30 (the
+  G-013 holdout is spent, so it may be used for training). `--train` refuses to overwrite it.
+- Scoring starts 2026-12-12. 2026-12-01..11 (unread old-holdout sliver) is only feature lookback.
+- Primary threshold 0.50 (0.70 gave 2 trades in 4 months); 0.6/0.7 tracked. Declared before any forward day.
+- Daily run: `python -m fx_commodities.paper_forward evolve/grids/G-014.json` fetches the new daily archives
+  (published ~1 day late) and funding via public REST, rescores, and rewrites the trade list. Signals are
+  logged append-only with a first-seen time; recomputed probabilities that differ by >0.02 raise a drift flag.
+- Rules: STOP at >=60 primary trades with maker-net < -5 bps; CANDIDATE (review only, never auto-live) at >=150
+  trades with maker-net > 0 and gross CI lower bound > 0; expires 2027-06-12.
+- Expected outcome: failure, per G-013. Rate at 0.50 is ~27 trades/month, so a decision needs ~2-5 months.
+- First run (through 2026-12-12): 1,440 minutes scored, no signals yet, no drift.
+- Scheduled: Windows task `hypipe-forward-paper`, daily 09:00 local, runs `fx_commodities/run_forward_daily.ps1`
+  (logs to `reports/forward/run.log`; `StartWhenAvailable`, so a missed run happens when the PC is next on).
+  Verified with a manual trigger (exit 0). Disable with `Disable-ScheduledTask -TaskName hypipe-forward-paper`.

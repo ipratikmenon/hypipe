@@ -36,23 +36,25 @@ class PanelSpec:
     extra: bool = True
     train_end: date = date(2026, 7, 31)
     train_months: int = 6
+    tag: str = ""                      # e.g. "fwd" for the frozen forward-test model
 
     @property
     def name(self) -> str:
-        return f"panel_{self.symbol}_B{self.horizon}"
+        return f"panel_{self.symbol}_B{self.horizon}" + (f"_{self.tag}" if self.tag else "")
 
 
 def _model_path(data_root, spec: PanelSpec) -> Path:
     return Path(data_root) / "_models" / f"{spec.name}.joblib"
 
 
-def train_panel(data_root, spec: PanelSpec = PanelSpec(), sample_every: int = 5) -> dict:
+def train_panel(data_root, spec: PanelSpec = PanelSpec(), sample_every: int = 5,
+                holdout_spent: bool = False) -> dict:
     import joblib
     import lightgbm as lgb
     from sklearn.isotonic import IsotonicRegression
     from ..backtest.run_g010 import LGB
 
-    if spec.train_end >= HOLDOUT_START:
+    if spec.train_end >= HOLDOUT_START and not holdout_spent:
         raise SealedHoldout("training data would reach into the sealed holdout")
     d0 = (pd.Timestamp(spec.train_end) - pd.DateOffset(months=spec.train_months)).date()
     f = build_frame(data_root, spec.symbol, d0, spec.train_end, extra=spec.extra)

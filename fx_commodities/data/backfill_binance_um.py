@@ -103,10 +103,11 @@ def fetch_one(data_root: Path, dataset: str, symbol: str, stamp: str, workdir: P
     out = cache_path(data_root, dataset, symbol, stamp)
     if out.exists():
         return "skip"
+    per = "daily" if len(stamp) == 10 else "monthly"      # daily files fill the not-yet-closed month
     if dataset == "klines":
-        url = f"{BASE}/monthly/klines/{symbol}/1m/{symbol}-1m-{stamp}.zip"
+        url = f"{BASE}/{per}/klines/{symbol}/1m/{symbol}-1m-{stamp}.zip"
     elif dataset == "premiumIndexKlines":
-        url = f"{BASE}/monthly/premiumIndexKlines/{symbol}/1m/{symbol}-1m-{stamp}.zip"
+        url = f"{BASE}/{per}/premiumIndexKlines/{symbol}/1m/{symbol}-1m-{stamp}.zip"
     elif dataset == "fundingRate":
         url = f"{BASE}/monthly/fundingRate/{symbol}/{symbol}-fundingRate-{stamp}.zip"
     else:
@@ -146,6 +147,9 @@ def stamps(dataset: str, d0: date, d1: date) -> list[str]:
 
 def read_cache(data_root: Path, dataset: str, symbol: str, d0: date, d1: date) -> pd.DataFrame:
     files = [cache_path(data_root, dataset, symbol, s) for s in stamps(dataset, d0, d1)]
+    if dataset in ("klines", "premiumIndexKlines"):       # plus per-day files for a month not yet published
+        d = cache_path(data_root, dataset, symbol, "x").parent
+        files += [fp for fp in sorted(d.glob("????-??-??.parquet")) if d0 <= date.fromisoformat(fp.stem) <= d1]
     parts = [pd.read_parquet(f) for f in files if f.exists()]
     if not parts:
         return pd.DataFrame()
@@ -186,6 +190,28 @@ def _safe(root, ds, sym, stamp, td) -> str:
         return fetch_one(root, ds, sym, stamp, td)
     except Exception as exc:              # network blip: re-run fills it
         return f"error:{exc}"
+
+
+def refresh_funding(data_root: Path, symbol: str, month: str) -> int:
+    """Funding history for a month that has no archive yet (public REST, no key). Rewrites the month file."""
+    y, m = int(month[:4]), int(month[5:7])
+    start = pd.Timestamp(year=y, month=m, day=1, tz="UTC")
+    end = start + pd.offsets.MonthBegin(1)
+    r = requests.get("https://fapi.binance.com/fapi/v1/fundingRate", timeout=30,
+                     params={"symbol": symbol, "startTime": int(start.timestamp() * 1000),
+                             "endTime": int(end.timestamp() * 1000), "limit": 1000})
+    r.raise_for_status()
+    rows = r.json()
+    if not rows:
+        return 0
+    df = pd.DataFrame({"ts_ms": [int(x["fundingTime"]) for x in rows],
+                       "funding": [float(x["fundingRate"]) for x in rows]}).sort_values("ts_ms")
+    out = cache_path(data_root, "fundingRate", symbol, month)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    df.to_parquet(tmp, index=False, compression="zstd")
+    os.replace(tmp, out)
+    return len(df)
 
 
 if __name__ == "__main__":

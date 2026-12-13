@@ -1,0 +1,26 @@
+{
+  "id": "G-014",
+  "registered": "2026-12-13",
+  "kind": "forward paper trading of a frozen model (no capital, no orders)",
+  "hypothesis": "G-012/G-013 left one lead: BTC design B, 240-minute horizon, funding/basis + cross-asset features. It failed the sealed holdout (G-013: 2 trades at 0.70, -11.7 bps maker-net at 0.50). The expectation is therefore FAILURE; this run exists to measure that honestly on data that did not exist when the model was built, and to monitor calibration drift.",
+  "symbol": "BTCUSDT",
+  "peers": ["ETHUSDT", "SOLUSDT", "BNBUSDT"],
+  "design": {"name": "B", "tp_sigma": 1.0, "sl_sigma": 1.0},
+  "horizon": 240,
+  "extra": true,
+  "model": {"tag": "fwd", "train_end": "2026-11-30", "train_months": 6,
+            "note": "Frozen: trained once on 2026-06-01..2026-11-30 (the G-013 holdout is spent, so it may be used for training). Never retrained during this test; a retrain is a new spec."},
+  "forward_start": "2026-12-12",
+  "forward_note": "2026-12-01..2026-12-11 stays unscored: it is the unread sliver of the old holdout and is used only as feature lookback.",
+  "data": "Binance public daily archives (klines, premium index, bookDepth, metrics) published ~1 day late, plus public REST for funding. Scoring is therefore delayed by about a day and by the 240-minute horizon; no real-time order flow is used.",
+  "thresholds": {"primary": 0.50, "tracked": [0.6, 0.7], "note": "0.50 is primary only because 0.70 produced 2 trades in 4 months and cannot reach any sample size. Chosen before the first forward day is scored."},
+  "costs": {"taker_bps": 5.0, "maker_bps": 2.0, "slip_bps": 0.5},
+  "rules": {
+    "stop_if": "primary trades >= 60 and mean maker-net < -5 bps",
+    "candidate_if": "primary trades >= 150 and mean maker-net > 0 and gross bootstrap CI95 lower bound > 0",
+    "max_duration_end": "2027-06-12",
+    "drift_alert": "a stored signal probability that recomputes differently by more than 0.02 (data revision or bug)",
+    "never": "no automatic live trading, no parameter change, no extra thresholds added after the first scored day"
+  },
+  "trials": "1 (one forward test)"
+}
