@@ -48,6 +48,7 @@ aside{display:flex;flex-direction:column;gap:8px}
   <aside>
     <div class="card"><h3>Bar</h3><div id="bar"></div></div>
     <div class="card"><h3>Deep stats*</h3><div id="stats"></div></div>
+    <div class="card"><h3>Prediction (research)</h3><div id="pred" style="color:var(--mute)">hover a bar</div></div>
     <div class="card"><h3>Journal metrics</h3><div id="jm"></div></div>
     <div class="card"><h3>Alerts</h3><div id="al" style="color:var(--mute)">none</div></div>
   </aside>
@@ -170,7 +171,7 @@ function draw(){if(!S.d)return;const d=S.d,L=layout(),i1=last(),v=S.view;
   // crosshair
   if(S.cross){const{x,y}=S.cross;if(x>=L.x0&&x<=L.x1){X.strokeStyle=mute;X.setLineDash([3,3]);X.beginPath();X.moveTo(x,0);X.lineTo(x,L.H);X.moveTo(L.x0,y);X.lineTo(L.x1,y);X.stroke();X.setLineDash([]);
     if(y<L.main.y1){const p=lo+(L.main.y1-y)/(L.main.y1-L.main.y0)*(hi-lo);X.fillStyle=acc;X.fillRect(L.x1,y-8,L.ax,16);X.fillStyle="#fff";X.fillText(fmt(p),L.x1+4,y+4)}}}
-  S._map={L,lo,hi,xOf,from,to,bw,i1};panel(S.cross?Math.min(i1,Math.max(0,Math.round(v.from+(S.cross.x/L.x1*(v.to-v.from))-.5))):i1)}
+  S._map={L,lo,hi,xOf,from,to,bw,i1};const pi=S.cross?Math.min(i1,Math.max(0,Math.round(v.from+(S.cross.x/L.x1*(v.to-v.from))-.5))):i1;panel(pi);if(S.cross)predict(pi)}
 function panel(i){const d=S.d,O=d.overlays;if(i<0||i>=d.t.length)return;const chg=d.c[i]-d.o[i],cl=chg>=0?"up":"dn",rng=d.h[i]-d.l[i];
   $("bar").innerHTML=`<div class="kv"><span>time</span><span>${new Date(d.t[i]*1000).toISOString().slice(0,16).replace("T"," ")}</span></div>
   <div class="kv"><span>O / H</span><span>${fmt(d.o[i])} / ${fmt(d.h[i])}</span></div><div class="kv"><span>L / C</span><span class="${cl}">${fmt(d.l[i])} / ${fmt(d.c[i])}</span></div>
@@ -180,6 +181,22 @@ function panel(i){const d=S.d,O=d.overlays;if(i<0||i>=d.t.length)return;const ch
   <div class="kv"><span>speed* (vol/min)</span><span>${(d.v[i]/mins).toFixed(1)}</span></div><div class="kv"><span>vol vs 20-bar avg</span><span>${(d.v[i]/(mu||1)).toFixed(2)}x</span></div>
   <div class="kv"><span>delta*</span><span class="${O.delta[i]>=0?"up":"dn"}">${O.delta[i]==null?"-":O.delta[i].toFixed(0)}</span></div><div class="kv"><span>CVD*</span><span>${O.cvd[i]==null?"-":O.cvd[i].toFixed(0)}</span></div>
   <div class="kv"><span>vs prev-day H/L</span><span>${O.pdh[i]==null?"-":(d.c[i]>O.pdh[i]?"above H":d.c[i]<O.pdl[i]?"below L":"inside")}</span></div>`}
+// ── research prediction panel (4h, +1&sigma; before -1&sigma;; no validated edge)
+let predT=null,predKey=null;
+function predict(i){const d=S.d;if(!d||i<0||i>=d.t.length)return;const tq=d.t[i]+(d.minutes-1)*60,key=$("sym").value+":"+tq;if(key===predKey)return;predKey=key;
+  clearTimeout(predT);predT=setTimeout(async()=>{
+    const el=$("pred");el.textContent="...";
+    try{const r=await fetch(`/api/predict?symbol=${$("sym").value}&ts=${tq}`);const j=await r.json();
+      if(!r.ok){el.innerHTML=`<span style="color:var(--mute)">${(j.detail||r.status)}</span>`;return}
+      const side=k=>{const s=j.sides[k];return `<div class="kv"><span>${k} P(+1&sigma; first)</span><span class="${k==="long"?"up":"dn"}">${(100*s.p_target_first).toFixed(1)}% <small>(base ${(100*s.base_rate).toFixed(0)}%)</small></span></div>`};
+      const lead=j.sides[j.lean];
+      el.innerHTML=side("long")+side("short")+`<div class="kv"><span>lean</span><b class="${j.lean==="long"?"up":"dn"}">${j.lean.toUpperCase()} ${(100*j.confidence).toFixed(0)}%</b></div>
+      <div class="kv"><span>TP / SL (${j.horizon_min}m)</span><span>${fmt(lead.tp)} / ${fmt(lead.sl)}</span></div>
+      <div style="margin-top:4px;color:var(--mute)">why (${j.lean}):</div>`+
+      Object.entries(lead.groups).filter(([,v])=>Math.abs(v)>0.005).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([g,v])=>`<div class="kv"><span>${g}</span><span class="${v>=0?"up":"dn"}">${v>=0?"+":""}${v.toFixed(2)}</span></div>`).join("")+
+      lead.top.map(t=>`<div class="kv"><span>${t.feature}</span><span class="${t.contrib>=0?"up":"dn"}">${t.contrib>=0?"+":""}${t.contrib.toFixed(2)}</span></div>`).join("")+
+      `<div style="margin-top:4px;color:var(--warn);font-size:11px">${j.in_sample?"IN-SAMPLE (model trained on this period). ":""}${j.caveat}</div>`}
+    catch(e){el.textContent="prediction unavailable"}},250)}
 // ── interaction
 C.addEventListener("wheel",e=>{e.preventDefault();const v=S.view,n=v.to-v.from,f=e.deltaY>0?1.15:.87,cx=v.from+(e.offsetX/(C.clientWidth))*n;
   const nn=Math.max(15,Math.min(S.d.t.length+40,n*f));v.from=cx-(cx-v.from)*nn/n;v.to=v.from+nn;draw()},{passive:false});

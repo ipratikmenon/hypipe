@@ -174,3 +174,31 @@ returns, relative return vs the target, peer aggressor delta). Pre-registered as
 
 Lesson: a result that jumps from +4 to +8 bps gross on one new feature group deserves a join audit
 before it deserves excitement. The premium look-ahead alone was worth ~+5 bps.
+
+## Follow-up: break-even fee model and prediction panel, 2026-12-13
+
+`backtest/fee_breakeven.py` reruns the walk-forward for chosen cells, keeps every trade, and solves for
+the per-leg fee at which mean net P&L is zero (maker scenario: fee on entry and TP exit, taker 5 bps +
+0.5 slippage on stop/timeout exits). Report: `reports/fee_breakeven.json`.
+
+| Cell (design B) | Thr | Trades | Gross (95% CI) | Break-even maker fee | Positive half-years |
+|---|---|---|---|---|---|
+| BTC 240m, base features | 0.50 | 1,053 | +3.7 [+0.1, +7.3] | +0.5 bps | 6/7 |
+| BTC 240m, +fd/xa | 0.70 | 320 | +4.9 [-2.8, +12.5] | +1.3 bps | 6/6 |
+| BTC 240m, +fd/xa | 0.75 | 295 | +6.0 [-2.0, +13.8] | +2.1 bps | 6/6 |
+| BTC 60m, +fd/xa | 0.50 | 3,916 | +2.1 [+1.0, +3.3] | -0.6 bps | 6/7 |
+| XAU 240m, +fd/xa | 0.70 | 134 | +2.9 [-5.1, +11.0] | -0.1 bps | 2/2 |
+
+Reading: the best BTC 240m cell breaks even at a ~2 bps maker fee, i.e. the standard USD-M maker rate,
+while stops still pay taker. So it is roughly cost-neutral at standard fees and would need a lower
+maker rate (VIP tier / rebate) to be positive. But (1) every CI that reaches +6 bps also includes zero;
+(2) thr 0.75 was outside the pre-registered G-012 curve (max 0.70), so it is a post-hoc pick; (3) the
+only CI that excludes zero (+0.1..+7.3, base features, thr 0.5) breaks even at only 0.5 bps. Not evidence
+of an edge; a lead worth ONE pre-registered confirmation (BTC B 240m, +fd/xa, thr 0.70-0.75) on the sealed
+holdout only if fee tier is confirmed first. Fees at your account tier must be verified on Binance.
+
+Prediction panel: `model/predictor.py` + `/api/predict` + a card on `/chart`. Trains on dev only (to
+2026-07-31), refuses sealed-holdout times (HTTP 403), flags in-sample periods, and explains each
+long/short probability with LightGBM `pred_contrib` summed per feature group. Train with
+`python -m fx_commodities.model.predictor --train`. It is a decision aid, not a validated signal.
+

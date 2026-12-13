@@ -113,6 +113,25 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     def chart_page() -> str:
         return CHART.read_text(encoding="utf-8")
 
+    @app.get("/api/predict")
+    def predict(symbol: str, ts: int) -> dict:
+        """Research prediction at the close of the 1-minute bar opening at `ts` (epoch seconds).
+        Futures symbol only (BTCUSD -> BTCUSDT). Refuses sealed-holdout times."""
+        from .model.predictor import PanelSpec, SealedHoldout, load_panel, predict_at
+        sym = symbol.upper()
+        sym = sym + "T" if sym.endswith("USD") else sym
+        spec = PanelSpec(symbol=sym)
+        art = load_panel(cfg.data_root, spec)
+        if art is None:
+            raise HTTPException(404, f"no trained panel model for {sym}; run "
+                                     "python -m fx_commodities.model.predictor --train")
+        try:
+            return predict_at(cfg.data_root, art, int(ts) * 1000 // 60_000 * 60_000)
+        except SealedHoldout as exc:
+            raise HTTPException(403, str(exc))
+        except KeyError as exc:
+            raise HTTPException(404, str(exc.args[0]))
+
     @app.get("/api/symbols")
     def symbols() -> dict:
         base = Path(cfg.data_root) / "ohlcv"

@@ -74,6 +74,27 @@ def simulate(p_long, p_short, lab_long, lab_short, thr: float, costs: dict) -> p
     return pd.DataFrame(rows, columns=["t", "dir", "outcome", "gross_bps", "taker_bps", "maker_bps", "risk_bps"])
 
 
+def walk_forward(f, X, ts, months, labs, H: int, sym: dict, spec: dict):
+    """Monthly walk-forward predictions for both directions; returns (preds, gains)."""
+    preds = {s: np.full(len(f), np.nan) for s in (1, -1)}
+    gains = []
+    for m in months:
+        m_end = m + pd.offsets.MonthBegin(1)
+        tr_lo = m - pd.DateOffset(months=sym["train_months"])
+        tr_hi = m - pd.Timedelta(days=1) - pd.Timedelta(minutes=H)        # embargo + label overlap
+        tr = (ts >= tr_lo) & (ts < tr_hi) & (np.arange(len(f)) % spec["sample_every"] == 0)
+        te = (ts >= m) & (ts < m_end)
+        for s in (1, -1):
+            ok = labs[s]["valid"].to_numpy()
+            y = (labs[s]["outcome"].to_numpy() == 1).astype(int)
+            p, g = fit_predict(X, y, tr.to_numpy() & ok, te.to_numpy() & ok, seed=len(gains))
+            if p is not None:
+                te_i = np.flatnonzero(te.to_numpy())
+                preds[s][te_i] = p[te_i]
+                gains.append(g)
+    return preds, gains
+
+
 def run_symbol(cfg, spec: dict, sym: dict) -> dict:
     d0, d1 = date.fromisoformat(sym["dev_start"]), date.fromisoformat(sym["dev_end"])
     f = build_frame(cfg.data_root, sym["symbol"], d0, d1, extra=spec.get("extra", False))
@@ -86,22 +107,7 @@ def run_symbol(cfg, spec: dict, sym: dict) -> dict:
         for H in spec["horizons"]:
             labs = {s: barrier_labels(f, H, dz["tp_sigma"], dz["sl_sigma"], s) for s in (1, -1)}
             labs_np = {s: {k: v.to_numpy() for k, v in labs[s].items()} for s in (1, -1)}
-            preds = {s: np.full(len(f), np.nan) for s in (1, -1)}
-            gains = []
-            for m in months:
-                m_end = m + pd.offsets.MonthBegin(1)
-                tr_lo = m - pd.DateOffset(months=sym["train_months"])
-                tr_hi = m - pd.Timedelta(days=1) - pd.Timedelta(minutes=H)        # embargo + label overlap
-                tr = (ts >= tr_lo) & (ts < tr_hi) & (np.arange(len(f)) % spec["sample_every"] == 0)
-                te = (ts >= m) & (ts < m_end)
-                for s in (1, -1):
-                    ok = labs[s]["valid"].to_numpy()
-                    y = (labs[s]["outcome"].to_numpy() == 1).astype(int)
-                    p, g = fit_predict(X, y, tr.to_numpy() & ok, te.to_numpy() & ok, seed=len(gains))
-                    if p is not None:
-                        te_i = np.flatnonzero(te.to_numpy())
-                        preds[s][te_i] = p[te_i]
-                        gains.append(g)
+            preds, gains = walk_forward(f, X, ts, months, labs, H, sym, spec)
             scored = np.isfinite(preds[1]) | np.isfinite(preds[-1])
             base = {s: float((labs[s]["outcome"].to_numpy()[scored & labs[s]["valid"].to_numpy()] == 1).mean())
                     for s in (1, -1)}
