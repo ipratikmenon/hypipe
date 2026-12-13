@@ -1,0 +1,83 @@
+{
+  "id": "G-009",
+  "registered": "2026-12-13",
+  "hypothesis": "G-008 found a small positive GROSS edge for limit entries at supply/demand zone edges on BTC (+0.03 to +0.14R per trade, 7 of 8 cells) that 15-minute stops (~30 bps) could not cover after 4-7 bps of fees plus slippage (about 0.2-0.3R). Fees are fixed in bps, so zones on 1h and 4h bars, with stops 3-8x wider, cut that cost to roughly 0.05-0.1R. Question: does the gross edge survive at higher timeframes, and is it larger than the (now smaller) cost?",
+  "datasets": [
+    {
+      "symbol": "BTCUSD",
+      "start": "2017-09-01",
+      "end": "2025-11-30"
+    }
+  ],
+  "holdout_datasets": [
+    {
+      "symbol": "BTCUSD",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    }
+  ],
+  "n_cells": 4,
+  "min_trades": 150,
+  "execution": "zones from the causal 15m detector (base<=3 bars <=1.0 ATR, impulse body >= 1.0/1.5 ATR, width <= 1.5 ATR, expiry 300 bars). Entry limit at the proximal edge (entry0.0) or halfway to the distal edge (entry0.5); fills only if a 1m low/high trades a full 0.1 tick through the level (no queue-position optimism); the fill bar cannot also hit the target; stop and target in one bar -> stop. Stop 0.1 ATR beyond distal, taker + 1 tick slippage; target a limit; time stop 48h at market. One position at a time.",
+  "fixed": "entry at the proximal edge (best in G-008), base_range 1.0 ATR, impulse 1.0 ATR, zone width <= 1.5 ATR, sl_buf 0.1 ATR, stop 0.3-2.5 ATR; maker 2 bps / taker 5 bps; tick 0.1. Zone expiry 300 bars at 1h (12.5 days), 120 bars at 4h (20 days). Time stop 96 bars at 1h (4 days), 30 bars at 4h (5 days).",
+  "costs": "Binance USD-M standard tier fees (maker 0.02%, taker 0.05%); no VIP/BNB discount. Prices are Binance SPOT BTCUSDT 1m klines (perp basis ignored).",
+  "cells": [
+    {
+      "cell_id": "G-009/60m/tp3R",
+      "bar_minutes": 60,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0,
+        "max_age": 300
+      },
+      "rules": {
+        "tp_r": 3.0,
+        "entry_frac": 0.0,
+        "max_hold_bars": 96
+      }
+    },
+    {
+      "cell_id": "G-009/60m/tp5R",
+      "bar_minutes": 60,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0,
+        "max_age": 300
+      },
+      "rules": {
+        "tp_r": 5.0,
+        "entry_frac": 0.0,
+        "max_hold_bars": 96
+      }
+    },
+    {
+      "cell_id": "G-009/240m/tp3R",
+      "bar_minutes": 240,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0,
+        "max_age": 120
+      },
+      "rules": {
+        "tp_r": 3.0,
+        "entry_frac": 0.0,
+        "max_hold_bars": 30
+      }
+    },
+    {
+      "cell_id": "G-009/240m/tp5R",
+      "bar_minutes": 240,
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0,
+        "max_age": 120
+      },
+      "rules": {
+        "tp_r": 5.0,
+        "entry_frac": 0.0,
+        "max_hold_bars": 30
+      }
+    }
+  ],
+  "selection_rule": "DEV (2017-09..2025-11): candidate only if pooled gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95), DSR>=0.5 with n_trials = ledger_prior + 4, and >=150 trades (lower than G-008 because higher-timeframe zones are rarer; the PSR gate still penalises small samples). Highest DSR wins; none => NULL and the holdout stays sealed. HOLDOUT (2025-12..2026-11): the single selected cell once, n_trials = prior + 1; `maker_sim --holdout` refuses a second run."
+}

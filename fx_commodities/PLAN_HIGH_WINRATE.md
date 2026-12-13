@@ -1,0 +1,141 @@
+# Plan: high-win-rate 15-minute long/short predictor (order book + supply/demand + big moves)
+
+Status: STOPPED at section 2. G-010 go/no-go ran 2026-12-13: **NO-GO**. Report: `reports/G-010.json`.
+
+## Result of G-010 (dev data only; holdout 2026-08-01..2026-12-11 untouched)
+
+| Cell | Base TP-first rate | Best win rate (trades) | Gross / maker-net at that threshold |
+|---|---|---|---|
+| BTC A 15m | 0.64 | 0.751 (1,887) | +0.1 / -4.8 bps |
+| BTC A 30m | 0.66 | 0.773 (1,142) | +0.8 / -4.0 bps |
+| BTC A 60m | 0.68 | 0.758 (743) | +0.9 / -3.9 bps |
+| BTC B 30m | 0.24 | 0.520 (475) | +3.5 / -2.2 bps |
+| BTC B 60m | 0.26 | 0.490 (526) | +3.9 / -1.9 bps |
+| XAU A 15m | 0.56 | 0.798 (277) | +0.9 / -3.8 bps |
+
+(Full curves for all 12 cells are in the report.)
+
+- 85% was not reached in any cell. The model does have skill: it lifts the TP-first rate 8-24
+  points above the base rate (design B roughly doubles it: 24% -> 52%).
+- Calibrated confidence above ~0.9 did not hold out of sample: thresholds 0.92-0.98 realised
+  about 75% wins on BTC A. High-confidence predictions are over-confident across regimes.
+- That skill is worth at most +4 bps gross per trade, below even maker-fee costs (4-7 bps).
+- Information by group (LightGBM gain share, BTC): flow ~30%, big move ~25-45%, order book ~16-22%,
+  supply/demand ~12-23%.
+- Ledger: 12 trials added (62 total).
+
+Per section 2 the plan stops here: no G-011, no holdout run, no prediction panel.
+
+## 0. The goal, stated so it can be tested
+
+User goal: at least 85% win rate; long/short calls you can understand; inputs = order book,
+supply/demand, big movements; horizon of at least 15 minutes.
+
+Win rate alone is not a profit target. Two systems can both win 85%:
+
+| Design | Win | Loss | Break-even win rate | Fees as a share of the target |
+|---|---|---|---|---|
+| A. Small target, wide stop (TP 0.25R, SL 1R) | +0.25R | -1R | 80% + costs | large: 4-7 bps on a 15-25 bps BTC target |
+| B. Symmetric target, trade only when very sure | +1R | -1R | 50% + costs | small |
+
+A wins often by construction; one loss erases four wins, and fees eat the small target. B needs
+real predictive power but abstains most of the time (low coverage). So the target is defined as:
+
+> **On trades actually taken: win rate >= 85% AND expectancy > 0 after fees, with enough trades to
+> be measurable (>= 300 on dev), over a 15-60 minute horizon.**
+
+Both designs are tested; the report always shows win rate, expectancy, and coverage (the share of
+time we take a position) side by side.
+
+**Feasibility warning (from 50 prior trials).** Gross predictive edge found so far is small
+(about +0.1R per trade for BTC zone limit entries). 85% precision on 15-minute direction would be
+far beyond anything measured here. Phase 2 is a cheap go/no-go gate that measures the
+precision-vs-coverage curve BEFORE any strategy building. If 85% is unreachable at a useful
+coverage, the plan stops there and reports it.
+
+## 1. Data (BTC first; gold second, it only has one year)
+
+| Source (data.binance.vision, public, checksummed) | BTCUSDT | XAUUSDT | Size |
+|---|---|---|---|
+| `bookDepth`: cumulative depth at +/-0.2,1,2,3,4,5% of mid, every 30 s | 2023-01 on | 2025-12-11 on | ~0.7 GB total |
+| `metrics`: open interest, long/short ratios, taker buy/sell ratio, 5 min | 2023-01 on | 2025-12-11 on | ~20 MB |
+| futures 1m klines (incl. taker-buy volume = aggressor delta) | 2019-12 on | 2025-12-11 on | ~0.1 GB |
+| aggTrades (true trade-level aggressor) | already have 2025-12-11..2026-12-11 | same | on disk |
+| live recorder (20-level book @100 ms, trades, funding, liquidations) | forward only | forward only | grows ~GB/day |
+
+Ranges: BTC dev 2023-01-01..2026-07-31; BTC/XAU sealed holdout 2026-08-01..2026-12-11. (The
+2025-12..2026-07 period was already used as dev data in G-003 and G-008/9, so it cannot be a
+holdout. 2026-08..12 has never been read.) XAU dev is only 2025-12-11..2026-07-31: XAU is a
+secondary target.
+
+## 2. Go/no-go gate: is 85% reachable at all? (cheap, about a day)
+
+1. Build a 1-minute feature frame (Section 3) and labels for 15/30/60-minute horizons.
+2. Train the existing LightGBM + isotonic calibration with purged walk-forward on BTC dev.
+3. Plot precision vs coverage: sort predictions by calibrated confidence, and for each
+   threshold report win rate, coverage, trade count, and expectancy after maker and taker fees,
+   for design A and design B.
+4. Gate: continue only if some threshold gives >= 85% win, expectancy > 0 after maker fees, and
+   >= 300 trades in dev. This is ONE pre-registered trial (G-010) in the ledger.
+
+## 3. Features (all causal; each named so a prediction can be explained)
+
+Order book (bookDepth; live: 20 levels):
+- book imbalance at 0.2% / 1% / 2%: (bid_depth - ask_depth) / (bid + ask)
+- depth slope (how fast liquidity thickens away from mid), each side
+- liquidity pulled/added: change in near-mid depth over 1, 5, 15 minutes
+- imbalance persistence: how long imbalance has kept the same sign
+
+Aggressor flow (klines taker-buy; aggTrades where available):
+- delta and delta z-score per minute; CVD slope over 5/15/60 min; CVD-vs-price divergence
+- absorption: big delta with little price movement
+
+Supply/demand (existing `features/supply_demand.py`, on 15m and 1h):
+- distance to nearest fresh demand and supply (ATR units), `sd_bias`, zone age and width
+- "inside a fresh zone now" flags
+
+Big movements:
+- impulse flag: 1-5 minute range or body > k x ATR; minutes since the last impulse
+- volume z-score; open-interest change; taker long/short ratio change
+- realised-volatility regime (existing HAR-RV and HMM)
+
+## 4. Labels and model
+
+- Labels: triple-barrier on 1-minute data. Design A: TP 0.25-0.5R, SL 1R. Design B: symmetric.
+  Horizons 15/30/60 min (time barrier). Long and short labelled separately.
+- Model: existing LightGBM primary + meta-label ("take it or not") + isotonic calibration +
+  split-conformal abstention. Long and short heads are separate.
+- Selection: the confidence threshold is chosen on dev to hit 85% win rate with positive
+  expectancy, then frozen.
+
+## 5. Making predictions understandable
+
+- Per-prediction reasons from LightGBM feature contributions (`pred_contrib`), grouped as
+  "order book", "flow", "supply/demand" and "big move", e.g. "LONG 0.88: bid imbalance at 1%
+  +0.12, fresh demand 0.4 ATR below +0.09, buy delta z +0.05".
+- `/chart` gets a prediction panel: direction, confidence, the top reasons, and the planned
+  entry/stop/target, plus a "no trade" state when confidence is too low.
+
+## 6. Validation and trial budget
+
+- Pre-registered grid G-011 (only if G-010 passes): at most 8 cells (design A/B x horizon
+  15/30 x 2 feature subsets). Ledger is at 50 trials; DSR uses the full count.
+- Gates as before (PF >= 1.1, max DD <= 10%, PSR >= 0.95, DSR >= 0.5) PLUS win rate >= 85%.
+- Holdout 2026-08-01..2026-12-11: the single selected cell, once.
+- Then forward paper trading for 2-4 weeks with the live perps recorder (real 100 ms book data,
+  no fills sent). Only after that: tiny live size, with the existing executor's risk caps.
+
+## 7. Steps
+
+1. Download bookDepth + metrics + futures klines for BTCUSDT (2023-01..) and XAUUSDT (2025-12-11..). ~0.8 GB.
+2. Loaders into the lake + 1-minute feature frame; causality tests.
+3. G-010 go/no-go: precision-coverage curve, designs A and B. Report and stop if it fails.
+4. If it passes: G-011 grid, selection, one holdout run.
+5. Explanations (`pred_contrib`) + `/chart` prediction panel.
+6. Forward paper trading on the live recorder.
+
+## 8. What this plan will not do
+
+- Tune until a backtest shows 85%: with enough tries any backtest can, and it fails live.
+- Hide a small-target/wide-stop design's tail risk: drawdown and worst losing streak are always reported.
+- Use the 2026-08..12 holdout more than once.

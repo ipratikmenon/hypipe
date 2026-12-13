@@ -1,0 +1,21 @@
+{
+  "id": "G-010",
+  "registered": "2026-12-13",
+  "kind": "go/no-go feasibility gate (PLAN_HIGH_WINRATE.md section 2)",
+  "hypothesis": "Order book depth imbalance and its changes, aggressor flow, open interest / long-short positioning, supply/demand zones and big-move context together predict which barrier is hit first over 15-60 minutes well enough that, after filtering on calibrated confidence, the trades taken win at least 85% of the time with positive expectancy after maker fees. Two designs: A = target 0.3 sigma / stop 1.0 sigma (high base rate by geometry), B = symmetric 1.0 / 1.0 (needs real skill). sigma = std of H-minute returns over the previous day.",
+  "symbols": [
+    {"symbol": "BTCUSDT", "dev_start": "2023-01-01", "dev_end": "2026-07-31", "train_months": 6},
+    {"symbol": "XAUUSDT", "dev_start": "2025-12-11", "dev_end": "2026-07-31", "train_months": 3}
+  ],
+  "holdout": "2026-08-01..2026-12-11 for both symbols. Not read here.",
+  "designs": {"A": {"tp_sigma": 0.3, "sl_sigma": 1.0}, "B": {"tp_sigma": 1.0, "sl_sigma": 1.0}},
+  "horizons": [15, 30, 60],
+  "sample_every": 5,
+  "thresholds": [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.88, 0.9, 0.92, 0.94, 0.96, 0.98],
+  "costs": {"taker_bps": 5.0, "maker_bps": 2.0, "slip_bps": 0.5,
+            "note": "taker: 5 bps + 0.5 bps slippage each side. maker: 2 bps on entry and on a TP exit, taker+slippage on stop/time exits; assumes the entry limit fills at the next open, an optimistic bound."},
+  "model": "LightGBM (300 trees, lr 0.03, 31 leaves, min_child 200) per design x horizon x direction; isotonic calibration on the last 20% of each training window; monthly walk-forward; 1-day embargo.",
+  "gate": {"min_win_rate": 0.85, "min_trades": 300, "maker_expectancy": "> 0 bps"},
+  "trials": "Each design x horizon x symbol counts as one trial (12). The threshold is chosen from the curve, a further selection; that is why passing here only licenses G-011 + the sealed holdout, it does not validate a strategy.",
+  "decision": "GO if any cell has a threshold meeting all three gate conditions; otherwise NO-GO and the plan stops at section 2 with a written report."
+}

@@ -1,0 +1,116 @@
+{
+  "id": "G-008",
+  "registered": "2026-12-13",
+  "hypothesis": "Supply/demand entries are naturally limit orders. With a taker 5 bps fee + slippage on both sides (G-007) the edge was negative (BTC PF 0.67). Resting the entry at the zone edge and exiting winners with a limit target pays the 2 bps maker fee on those legs, and entering exactly at the level improves the entry price versus a next-open fill. The risk is adverse selection: limit orders fill most reliably when the zone is about to fail. This grid simulates fills conservatively on 1-minute BTC bars to see which effect wins.",
+  "datasets": [
+    {
+      "symbol": "BTCUSD",
+      "start": "2017-09-01",
+      "end": "2025-11-30"
+    }
+  ],
+  "holdout_datasets": [
+    {
+      "symbol": "BTCUSD",
+      "start": "2025-12-01",
+      "end": "2026-11-30"
+    }
+  ],
+  "n_cells": 8,
+  "min_trades": 300,
+  "execution": "zones from the causal 15m detector (base<=3 bars <=1.0 ATR, impulse body >= 1.0/1.5 ATR, width <= 1.5 ATR, expiry 300 bars). Entry limit at the proximal edge (entry0.0) or halfway to the distal edge (entry0.5); fills only if a 1m low/high trades a full 0.1 tick through the level (no queue-position optimism); the fill bar cannot also hit the target; stop and target in one bar -> stop. Stop 0.1 ATR beyond distal, taker + 1 tick slippage; target a limit; time stop 48h at market. One position at a time.",
+  "fixed": "sl_buf 0.1 ATR, stop 0.3-2.5 ATR, max_hold 192 x 15m bars, maker 2 bps, taker 5 bps, tick 0.1. Funding ignored.",
+  "costs": "Binance USD-M standard tier fees (maker 0.02%, taker 0.05%); no VIP/BNB discount. Prices are Binance SPOT BTCUSDT 1m klines (perp basis ignored).",
+  "diagnostics_reported_not_gated": "gross (zero-fee) mean R and the same fills priced with taker fees, to separate signal from cost.",
+  "cells": [
+    {
+      "cell_id": "G-008/imp1.0/tp2R/entry0.0",
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 2.0,
+        "entry_frac": 0.0
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.0/tp2R/entry0.5",
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 2.0,
+        "entry_frac": 0.5
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.0/tp4R/entry0.0",
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 4.0,
+        "entry_frac": 0.0
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.0/tp4R/entry0.5",
+      "sd": {
+        "impulse_atr": 1.0,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 4.0,
+        "entry_frac": 0.5
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.5/tp2R/entry0.0",
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 2.0,
+        "entry_frac": 0.0
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.5/tp2R/entry0.5",
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 2.0,
+        "entry_frac": 0.5
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.5/tp4R/entry0.0",
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 4.0,
+        "entry_frac": 0.0
+      }
+    },
+    {
+      "cell_id": "G-008/imp1.5/tp4R/entry0.5",
+      "sd": {
+        "impulse_atr": 1.5,
+        "base_range_atr": 1.0
+      },
+      "rules": {
+        "tp_r": 4.0,
+        "entry_frac": 0.5
+      }
+    }
+  ],
+  "selection_rule": "DEV (2017-09..2025-11): candidate only if pooled gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95), DSR>=0.5 with n_trials = ledger_prior + 8, and >=300 trades. Highest DSR wins; none => NULL and the holdout stays sealed. HOLDOUT (2025-12..2026-11): the single selected cell once, n_trials = prior + 1; `maker_sim --holdout` refuses a second run."
+}
