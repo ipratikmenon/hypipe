@@ -139,3 +139,38 @@ Big movements:
 - Tune until a backtest shows 85%: with enough tries any backtest can, and it fails live.
 - Hide a small-target/wide-stop design's tail risk: drawdown and worst losing streak are always reported.
 - Use the 2026-08..12 holdout more than once.
+
+## Follow-up: G-011 (design B at 120/240 min) - NO-GO, 2026-12-13
+
+Pre-registered in `evolve/grids/G-011.json`; gate: >=300 dev trades and maker expectancy > 0.
+
+| Cell | Base rate | Best gross (trades) | Maker-net there |
+|---|---|---|---|
+| BTC 120m | 0.28 | +1.1 bps (8,475) | -4.9 bps |
+| BTC 240m | 0.31 | +3.7 bps (1,053, thr 0.50, win 44.5%) | -2.2 bps |
+| XAU 120m | 0.24 | +1.0 bps (217) | -5.0 bps |
+| XAU 240m | 0.27 | +1.8 bps (254) | -4.0 bps |
+
+Gross edge did not keep growing with horizon: it peaks at ~+4 bps (BTC 240m) and fades at higher
+thresholds (over-confidence again). Costs stay 4-7 bps. Ledger: 4 more trials (66). Holdout untouched.
+Conclusion: with these features the predictable component is smaller than execution cost at every
+horizon from 15 to 240 min.
+
+## Follow-up: G-012 (funding/basis + ETH/SOL/BNB lead-lag) - NO-GO after leak fix, 2026-12-13
+
+New data downloaded (checksummed, ~300 MB): perp-vs-index premium 1m klines and funding rate (BTC, XAU),
+ETH/SOL/BNB 1m futures klines (2023-01..2026-11). Liquidation snapshots are NOT published (404), so
+that source was dropped. Features: `fd_` (premium, funding, z-scores, changes) and `xa_` (peer
+returns, relative return vs the target, peer aggressor delta). Pre-registered as `evolve/grids/G-012.json`
+(design B, 60/240m, BTC+XAU).
+
+- First run printed GO: BTC B 60m reached 57% win and +2.4 bps after maker fees.
+- That was a LEAK. Binance klines are stamped with the bar OPEN; my as-of join gave each minute the
+  premium of the bar that closes one minute later. Fixed (availability = open + 60 s) with a regression test;
+  the leaky report is kept as `reports/G-012_prefix_leaky.json` for the record.
+- Corrected run: NO-GO. Best BTC 60m gross +2.1 bps (maker -3.8), BTC 240m gross +4.9 at thr 0.70
+  (320 trades, maker -1.0), XAU gross <= +2.9. The new groups added no usable edge.
+- Ledger: 8 more trials (74 total, the leaky run counts). Holdout untouched.
+
+Lesson: a result that jumps from +4 to +8 bps gross on one new feature group deserves a join audit
+before it deserves excitement. The premium look-ahead alone was worth ~+5 bps.

@@ -1,0 +1,56 @@
+{
+  "id": "G-012",
+  "registered": "2026-12-13",
+  "kind": "new-information gate (funding/basis + cross-asset lead-lag), follow-up to G-010/G-011 NO-GO",
+  "hypothesis": "G-010/G-011 found a <=4 bps gross edge from order book, flow, supply/demand and big-move features, below 4-7 bps costs. Adding (a) perp-vs-index premium and funding rate (crowded positioning) and (b) ETH/SOL/BNB lead-lag (relative return and aggressor delta of peers) adds information not present in the target's own tape, which may lift gross edge above cost. Liquidation data is not published on data.binance.vision (404), so it is excluded.",
+  "symbols": [
+    {
+      "symbol": "BTCUSDT",
+      "dev_start": "2023-01-01",
+      "dev_end": "2026-07-31",
+      "train_months": 6
+    },
+    {
+      "symbol": "XAUUSDT",
+      "dev_start": "2025-12-11",
+      "dev_end": "2026-07-31",
+      "train_months": 3
+    }
+  ],
+  "holdout": "2026-08-01..2026-12-11 for both symbols. Not read here.",
+  "designs": {
+    "B": {
+      "tp_sigma": 1.0,
+      "sl_sigma": 1.0
+    }
+  },
+  "horizons": [
+    60,
+    240
+  ],
+  "sample_every": 5,
+  "thresholds": [
+    0.4,
+    0.45,
+    0.5,
+    0.55,
+    0.6,
+    0.65,
+    0.7
+  ],
+  "costs": {
+    "taker_bps": 5.0,
+    "maker_bps": 2.0,
+    "slip_bps": 0.5,
+    "note": "taker: 5 bps + 0.5 bps slippage each side. maker: 2 bps on entry and on a TP exit, taker+slippage on stop/time exits; assumes the entry limit fills at the next open, an optimistic bound."
+  },
+  "model": "LightGBM (300 trees, lr 0.03, 31 leaves, min_child 200) per design x horizon x direction; isotonic calibration on the last 20% of each training window; monthly walk-forward; 1-day embargo.",
+  "gate": {
+    "min_win_rate": 0.0,
+    "min_trades": 300,
+    "maker_expectancy": "> 0 bps"
+  },
+  "trials": "4 trials (design B x 60/240m x 2 symbols). Feature groups added: fd_ (funding/basis), xa_ (cross-asset).",
+  "decision": "GO if any cell has a threshold with >=300 dev trades and maker expectancy > 0; then one sealed-holdout run at that cell/threshold. Otherwise NO-GO. Baseline for comparison: same design/horizon without the new groups (G-010 B 60m: best gross +3.9; G-011 B 240m: best gross +3.7).",
+  "extra": true
+}

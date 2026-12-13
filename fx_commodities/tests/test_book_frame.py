@@ -67,3 +67,59 @@ def test_short_labels_mirror():
     lab = bf.barrier_labels(f, 15, 1.0, 1.0, -1)
     v = lab[lab["valid"]]
     assert (v["tp"] < v["entry"]).all() and (v["sl"] > v["entry"]).all()
+
+
+def test_cross_asset_and_funding_features_are_causal():
+    import numpy as np
+    import pandas as pd
+    from fx_commodities.model.book_frame import cross_asset_features, funding_features
+
+    rng = np.random.default_rng(3)
+    n = 3000
+    ts = np.arange(n) * 60_000
+
+    def klines(seed):
+        r = np.random.default_rng(seed)
+        c = 100 * np.exp(np.cumsum(r.normal(0, 1e-3, n)))
+        v = r.uniform(1, 2, n)
+        return pd.DataFrame({"ts_ms": ts, "close": c, "volume": v, "taker_buy_vol": v * r.uniform(0.3, 0.7, n)})
+
+    own, peer = klines(1), klines(2)
+
+    def frame(peer_df, prem):
+        f = own.copy()
+        f["premium"] = prem
+        f["funding"] = 1e-4
+        cross_asset_features(f, {"eth": peer_df})
+        funding_features(f)
+        return f
+
+    prem = rng.normal(0, 1e-4, n)
+    a = frame(peer, prem)
+    peer2, prem2 = peer.copy(), prem.copy()
+    peer2.loc[2000:, ["close", "volume", "taker_buy_vol"]] *= 1.7        # perturb only the future
+    prem2[2000:] += 5e-4
+    b = frame(peer2, prem2)
+    cols = [c for c in a.columns if c.startswith(("xa_", "fd_"))]
+    assert cols and any(c.startswith("xa_eth_rel") for c in cols)
+    pd.testing.assert_frame_equal(a.loc[:1999, cols], b.loc[:1999, cols])
+
+
+def test_premium_klines_available_only_at_bar_close(tmp_path):
+    import pandas as pd
+    from fx_commodities.model import book_frame as bf
+
+    ts = [0, 60_000, 120_000]
+    kl = pd.DataFrame({"ts_ms": ts, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0,
+                       "volume": 1.0, "n_trades": 1, "taker_buy_vol": 0.5})
+    prem = pd.DataFrame({"ts_ms": ts, "premium": [0.1, 0.2, 0.3]})
+    calls = {"klines": kl, "premiumIndexKlines": prem}
+    orig = bf.read_cache
+    bf.read_cache = lambda root, ds, sym, d0, d1: calls.get(ds, pd.DataFrame())
+    try:
+        from datetime import date
+        f = bf.build_frame(tmp_path, "X", date(2024, 1, 1), date(2024, 1, 2), extra=True, peers=())
+    finally:
+        bf.read_cache = orig
+    # bar 0 closes at 60_000: it may see premium of bar 0 (known at its close), never bar 1's
+    assert f.loc[0, "premium"] == 0.1 and f.loc[1, "premium"] == 0.2

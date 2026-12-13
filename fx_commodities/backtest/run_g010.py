@@ -76,7 +76,7 @@ def simulate(p_long, p_short, lab_long, lab_short, thr: float, costs: dict) -> p
 
 def run_symbol(cfg, spec: dict, sym: dict) -> dict:
     d0, d1 = date.fromisoformat(sym["dev_start"]), date.fromisoformat(sym["dev_end"])
-    f = build_frame(cfg.data_root, sym["symbol"], d0, d1)
+    f = build_frame(cfg.data_root, sym["symbol"], d0, d1, extra=spec.get("extra", False))
     cols = feature_cols(f)
     X = f[cols].astype("float32")
     ts = pd.to_datetime(f["ts_ms"], unit="ms", utc=True)
@@ -122,7 +122,7 @@ def run_symbol(cfg, spec: dict, sym: dict) -> dict:
                         for pre, name in GROUPS.items()} if len(g) else {}
             passing = [c for c in curve if c["trades"] >= spec["gate"]["min_trades"]
                        and (c["win_rate"] or 0) >= spec["gate"]["min_win_rate"] and (c["maker_bps"] or -1) > 0]
-            cell = {"cell_id": f"G-010/{sym['symbol']}/{dname}/{H}m", "design": dname, "horizon": H,
+            cell = {"cell_id": f"{spec['id']}/{sym['symbol']}/{dname}/{H}m", "design": dname, "horizon": H,
                     "base_rate": base, "curve": curve, "passes": bool(passing),
                     "best_passing": max(passing, key=lambda c: c["maker_bps"]) if passing else None,
                     "top_features": g.sort_values(ascending=False).head(10).round(1).to_dict(),

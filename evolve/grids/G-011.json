@@ -1,0 +1,57 @@
+{
+  "id": "G-011",
+  "registered": "2026-12-13",
+  "kind": "design-B long-horizon expectancy gate (follow-up to G-010 NO-GO)",
+  "hypothesis": "G-010 showed design B (symmetric 1 sigma) gross edge growing with horizon (+0.8 bps at 15m, +3.5 at 30m, +3.9 at 60m) against 4-7 bps round-trip costs. At 120 and 240 minutes the barrier is wider relative to fixed costs, so the same feature set may clear costs. The goal is positive expectancy after maker fees, not an 85% win rate (design B break-even win rate is ~50%+).",
+  "symbols": [
+    {
+      "symbol": "BTCUSDT",
+      "dev_start": "2023-01-01",
+      "dev_end": "2026-07-31",
+      "train_months": 6
+    },
+    {
+      "symbol": "XAUUSDT",
+      "dev_start": "2025-12-11",
+      "dev_end": "2026-07-31",
+      "train_months": 3
+    }
+  ],
+  "holdout": "2026-08-01..2026-12-11 for both symbols. Not read here.",
+  "designs": {
+    "B": {
+      "tp_sigma": 1.0,
+      "sl_sigma": 1.0
+    }
+  },
+  "horizons": [
+    120,
+    240
+  ],
+  "sample_every": 5,
+  "thresholds": [
+    0.4,
+    0.45,
+    0.5,
+    0.55,
+    0.6,
+    0.65,
+    0.7,
+    0.75,
+    0.8
+  ],
+  "costs": {
+    "taker_bps": 5.0,
+    "maker_bps": 2.0,
+    "slip_bps": 0.5,
+    "note": "taker: 5 bps + 0.5 bps slippage each side. maker: 2 bps on entry and on a TP exit, taker+slippage on stop/time exits; assumes the entry limit fills at the next open, an optimistic bound."
+  },
+  "model": "LightGBM (300 trees, lr 0.03, 31 leaves, min_child 200) per design x horizon x direction; isotonic calibration on the last 20% of each training window; monthly walk-forward; 1-day embargo.",
+  "gate": {
+    "min_win_rate": 0.0,
+    "min_trades": 300,
+    "maker_expectancy": "> 0 bps"
+  },
+  "trials": "4 trials (design B x 2 horizons x 2 symbols); threshold chosen from the curve is a further selection, so a pass only licenses the sealed holdout run.",
+  "decision": "GO if any cell has a threshold with >=300 dev trades and maker expectancy > 0; then one sealed-holdout run at the chosen cell/threshold. Otherwise NO-GO and the long-horizon direction stops."
+}

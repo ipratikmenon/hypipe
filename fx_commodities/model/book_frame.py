@@ -8,11 +8,12 @@ Every feature at minute t uses only information available at the CLOSE of minute
 
 Feature groups (prefix -> group used for explanations):
   ob_  order book      fl_  aggressor flow      sd_  supply/demand      bm_  big moves / regime
+  fd_  funding / perp-vs-index premium (G-012)    xa_  cross-asset lead-lag vs ETH/SOL/BNB (G-012)
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,8 @@ from ..features.supply_demand import DEMAND, SUPPLY, SDParams, SDTracker, sd_bia
 from ..features.indicators import add_classical
 
 EPS = 1e-12
-GROUPS = {"ob_": "order book", "fl_": "flow", "sd_": "supply/demand", "bm_": "big move"}
+GROUPS = {"ob_": "order book", "fl_": "flow", "sd_": "supply/demand", "bm_": "big move",
+          "fd_": "funding/basis", "xa_": "cross-asset"}
 
 
 def _z(s: pd.Series, n: int, minp: int | None = None) -> pd.Series:
@@ -96,6 +98,38 @@ def bigmove_features(f: pd.DataFrame) -> None:
     f["bm_hour_sin"], f["bm_hour_cos"] = np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24)
 
 
+def funding_features(f: pd.DataFrame) -> None:
+    if "premium" in f:
+        f["fd_premium_bps"] = f["premium"] * 1e4
+        f["fd_premium_z"] = _z(f["premium"], 1440)
+        for n in (15, 60):
+            f[f"fd_premium_chg_{n}"] = (f["premium"] - f["premium"].shift(n)) * 1e4
+    if "funding" in f:
+        f["fd_funding_bps"] = f["funding"] * 1e4
+        f["fd_funding_z"] = _z(f["funding"], 1440 * 7, minp=1440)
+
+
+def cross_asset_features(f: pd.DataFrame, peers: dict[str, pd.DataFrame]) -> None:
+    """Peer 1m klines joined on the minute open (same information time as the target's own bar)."""
+    lr = np.log(f["close"]).diff()
+    sd = lr.rolling(1440, min_periods=240).std()
+    for name, k in peers.items():
+        if k.empty:
+            continue
+        pk = k.set_index("ts_ms").reindex(f["ts_ms"])
+        pc = pk["close"].to_numpy(dtype=float)
+        pl = pd.Series(np.log(pc)).diff()
+        psd = pl.rolling(1440, min_periods=240).std()
+        pdelta = pd.Series(2 * pk["taker_buy_vol"].to_numpy(dtype=float) - pk["volume"].to_numpy(dtype=float))
+        pstd = pdelta.rolling(1440, min_periods=240).std()
+        for n in (5, 15, 60):
+            own = np.log(f["close"] / f["close"].shift(n)) / (sd * np.sqrt(n) + EPS)
+            peer = pd.Series(np.log(pc) - pd.Series(np.log(pc)).shift(n)) / (psd * np.sqrt(n) + EPS)
+            f[f"xa_{name}_ret_{n}"] = peer.to_numpy()
+            f[f"xa_{name}_rel_{n}"] = (peer - own).to_numpy()
+        f[f"xa_{name}_delta_z"] = (pdelta / (pstd + EPS)).to_numpy()
+
+
 def sd_features_15m(m1: pd.DataFrame) -> pd.DataFrame:
     """Zones on 15m bars built from the 1m frame; one feature row per 15m close."""
     b = m1.assign(ts_utc=pd.to_datetime(m1["ts_ms"], unit="ms", utc=True)).set_index("ts_utc")
@@ -121,7 +155,8 @@ def sd_features_15m(m1: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def build_frame(data_root, symbol: str, d0: date, d1: date) -> pd.DataFrame:
+def build_frame(data_root, symbol: str, d0: date, d1: date, extra: bool = False,
+                peers: tuple[str, ...] = ("ETHUSDT", "SOLUSDT", "BNBUSDT")) -> pd.DataFrame:
     k = read_cache(data_root, "klines", symbol, d0, d1)
     if k.empty:
         raise SystemExit(f"no futures klines cached for {symbol}")
@@ -133,12 +168,24 @@ def build_frame(data_root, symbol: str, d0: date, d1: date) -> pd.DataFrame:
     met = read_cache(data_root, "metrics", symbol, d0, d1)
     if not met.empty:
         f = _asof(f, met)
+    if extra:
+        prem = read_cache(data_root, "premiumIndexKlines", symbol, d0, d1)
+        if not prem.empty:
+            # kline rows are stamped with the bar OPEN; the premium is only known at the bar close
+            f = _asof(f, prem.assign(ts_ms=prem["ts_ms"] + 60_000))
+        fund = read_cache(data_root, "fundingRate", symbol, d0 - timedelta(days=40), d1)
+        if not fund.empty:
+            f = _asof(f, fund)
     sd = sd_features_15m(k)
     f = _asof(f, sd)
     f = f.sort_values("ts_ms").reset_index(drop=True)
     book_features(f)
     flow_features(f)
     bigmove_features(f)
+    if extra:
+        funding_features(f)
+        cross_asset_features(f, {p[:-4].lower(): read_cache(data_root, "klines", p, d0, d1)
+                                 for p in peers if p != symbol})
     return f
 
 

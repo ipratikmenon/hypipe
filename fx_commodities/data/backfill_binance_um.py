@@ -79,7 +79,24 @@ def parse_klines(raw: bytes) -> pd.DataFrame:
                          "taker_buy_vol": df["taker_buy_volume"]})
 
 
-PARSERS = {"bookDepth": parse_book_depth, "metrics": parse_metrics, "klines": parse_klines}
+def parse_premium(raw: bytes) -> pd.DataFrame:
+    """premiumIndexKlines 1m: perp price vs index, as a fraction (basis). Same layout as klines."""
+    k = parse_klines(raw)
+    return k[["ts_ms", "open", "high", "low", "close"]].rename(columns={"close": "premium"}) \
+        .drop(columns=["open", "high", "low"])
+
+
+def parse_funding(raw: bytes) -> pd.DataFrame:
+    df = pd.read_csv(io.BytesIO(raw))
+    ts = df["calc_time"].astype("int64")
+    ts = ts.where(ts < 10**14, ts // 1000)
+    return pd.DataFrame({"ts_ms": ts, "funding": pd.to_numeric(df["last_funding_rate"], errors="coerce")}) \
+        .sort_values("ts_ms")
+
+
+PARSERS = {"bookDepth": parse_book_depth, "metrics": parse_metrics, "klines": parse_klines,
+           "premiumIndexKlines": parse_premium, "fundingRate": parse_funding}
+MONTHLY = ("klines", "premiumIndexKlines", "fundingRate")
 
 
 def fetch_one(data_root: Path, dataset: str, symbol: str, stamp: str, workdir: Path) -> str:
@@ -88,6 +105,10 @@ def fetch_one(data_root: Path, dataset: str, symbol: str, stamp: str, workdir: P
         return "skip"
     if dataset == "klines":
         url = f"{BASE}/monthly/klines/{symbol}/1m/{symbol}-1m-{stamp}.zip"
+    elif dataset == "premiumIndexKlines":
+        url = f"{BASE}/monthly/premiumIndexKlines/{symbol}/1m/{symbol}-1m-{stamp}.zip"
+    elif dataset == "fundingRate":
+        url = f"{BASE}/monthly/fundingRate/{symbol}/{symbol}-fundingRate-{stamp}.zip"
     else:
         url = f"{BASE}/daily/{dataset}/{symbol}/{symbol}-{dataset}-{stamp}.zip"
     zp = workdir / f"{dataset}-{symbol}-{stamp}.zip"
@@ -114,7 +135,7 @@ def fetch_one(data_root: Path, dataset: str, symbol: str, stamp: str, workdir: P
 
 
 def stamps(dataset: str, d0: date, d1: date) -> list[str]:
-    if dataset == "klines":
+    if dataset in MONTHLY:
         out, y, m = [], d0.year, d0.month
         while (y, m) <= (d1.year, d1.month):
             out.append(f"{y:04d}-{m:02d}")
