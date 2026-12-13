@@ -1,0 +1,22 @@
+{
+  "id": "G-003",
+  "registered": "2026-12-13",
+  "hypothesis": "FX/gold candle features carry no edge (G-001, G-002). Real aggressor-side flow on perpetual futures (delta, relative volume, large-trade imbalance, CVD slope and divergence, absorption) may carry information the price bars cannot. O1 adds single-bar flow; O2 adds multi-bar flow persistence and CVD-vs-price divergence. F0 (price-only) is the control on identical data and costs.",
+  "source": "orderflow",
+  "data": "Binance USD-M perp aggTrades (data.binance.vision), 1m bars built by data.orderflow_bars; side from is_buyer_maker",
+  "data_range": {"start": "2025-12-11", "end": "2026-07-31"},
+  "holdout_range": {"start": "2026-08-01", "end": "2026-12-11"},
+  "holdout_warmup_days": 60,
+  "symbols": ["BTCUSDT-PERP", "XAUUSDT-PERP"],
+  "axes": {
+    "feature_set": ["F0", "O1", "O2"],
+    "bar_minutes": [15, 30],
+    "geometry": {"B": {"pt": 1.5, "sl": 1.5, "max_hold": 60}}
+  },
+  "fixed": {"train_days": 60, "test_days": 10, "hyperparams": "walkforward.FROZEN_PARAMS", "tier": "NONE"},
+  "costs": "taker fee 5 bps per side (no VIP/BNB discount) + slippage 10 points (0.10) per side on BTC, 20 points (0.20) per side on XAU; no quote data in the archive so spread is folded into slippage. Funding payments are NOT modelled (holds are at most 60 bars).",
+  "not_included": "Funding rate, open interest and liquidations are not backfilled and not used. Footprint (price-level) imbalance is not used. Only bar-level aggressor flow.",
+  "n_cells": 6,
+  "notes": "F0 cells are the control. The holdout range is NEVER read while developing; holdout.py evaluates the single selected cell once (dev days in the 60-day warm-up train the first windows but only bars from holdout start are scored) and refuses a second run.",
+  "selection_rule": "DEV: a cell is a candidate only if its pooled gates pass (PF>=1.1, maxDD<=10%, PSR>=0.95) AND DSR>=0.5 with n_trials = ledger_prior + 6 and var_sr = variance of the 6 cell Sharpes. Select the highest DSR. If none qualify the verdict is NULL and the holdout stays sealed. HOLDOUT: run the single selected cell once; it passes only if the same three gates pass there (n_trials = prior + 6 + 1). No further variants are tested against this holdout."
+}

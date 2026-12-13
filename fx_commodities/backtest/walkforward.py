@@ -48,7 +48,34 @@ FEATURES = ["adx", "atr_pct", "d_dema10", "d_dema20", "d_dema95", "dema_slope",
 F1_EXTRA = ["vwap_z", "d_pdh", "d_pdl", "d_dayopen", "atr_rank", "dow_sin", "dow_cos",
             "spread_z", "rv_ratio"]
 F2_EXTRA = ["usd_ret5", "usd_ret20", "usd_disp"]
-FEATURE_SETS = {"F0": FEATURES, "F1": FEATURES + F1_EXTRA, "F2": FEATURES + F1_EXTRA + F2_EXTRA}
+# Aggressor-side orderflow (needs flow columns from data.orderflow_bars). O1 = single-bar flow,
+# O2 = + multi-bar flow persistence / CVD-vs-price divergence / absorption.
+O1_EXTRA = ["of_delta_ratio", "of_delta_z", "of_vol_z", "of_big_ratio", "of_size_z"]
+O2_EXTRA = ["of_dr_ma3", "of_dr_ma12", "of_cvd_slope", "of_cvd_div", "of_absorb"]
+FEATURE_SETS = {"F0": FEATURES, "F1": FEATURES + F1_EXTRA, "F2": FEATURES + F1_EXTRA + F2_EXTRA,
+                "O1": FEATURES + O1_EXTRA, "O2": FEATURES + O1_EXTRA + O2_EXTRA}
+
+
+def add_flow_features(f: pd.DataFrame) -> None:
+    """Causal orderflow features, in place. Every rolling stat uses only past bars."""
+    eps = 1e-12
+    buy, sell = f["buy_vol"], f["sell_vol"]
+    tot, delta = buy + sell, buy - sell
+    dstd = delta.rolling(200, min_periods=50).std()
+    f["of_delta_ratio"] = delta / (tot + eps)
+    f["of_delta_z"] = delta / (dstd + eps)
+    lv = np.log1p(f["volume"])
+    f["of_vol_z"] = (lv - lv.rolling(200, min_periods=50).mean()) / (lv.rolling(200, min_periods=50).std() + eps)
+    f["of_big_ratio"] = ((f["big_buy"] - f["big_sell"]) / (f["big_buy"] + f["big_sell"] + eps)).fillna(0.0)
+    ls = np.log((f["volume"] / f["n_trades"].clip(lower=1)) + eps)
+    f["of_size_z"] = (ls - ls.rolling(200, min_periods=50).mean()) / (ls.rolling(200, min_periods=50).std() + eps)
+    f["of_dr_ma3"] = f["of_delta_ratio"].rolling(3).mean()
+    f["of_dr_ma12"] = f["of_delta_ratio"].rolling(12).mean()
+    cvd = delta.cumsum()
+    f["of_cvd_slope"] = (cvd - cvd.shift(12)) / (dstd * np.sqrt(12) + eps)
+    r12 = np.log(f["close"] / f["close"].shift(12))
+    f["of_cvd_div"] = f["of_cvd_slope"] - r12 / (r12.rolling(500, min_periods=100).std() + eps)
+    f["of_absorb"] = f["of_delta_z"] - f["ret_1"]
 
 FROZEN_PARAMS = dict(n_estimators=150, min_child_samples=100)
 GATE_PF, GATE_DD_FRAC, GATE_PSR = 1.1, 0.10, 0.95
@@ -87,6 +114,8 @@ def build_features(bars: pd.DataFrame, costs, cfg: Settings, rv_window: int = 72
     dow = f["ts_utc"].dt.dayofweek
     f["dow_sin"], f["dow_cos"] = np.sin(2 * np.pi * dow / 5), np.cos(2 * np.pi * dow / 5)
     f["rv_ratio"] = lr.rolling(12).std() / lr.rolling(120).std()
+    if "buy_vol" in f.columns:
+        add_flow_features(f)
     f["_lr"] = lr
     f["_lrv"] = np.log((lr ** 2).rolling(rv_window, min_periods=rv_window // 2).sum() + 1e-12)
     return f
@@ -253,7 +282,7 @@ def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
                 params: dict | None = None, ledger_path: Path | None = None,
                 record: bool = False, min_events: int = 80,
                 rv_window: int | None = None, feature_set: str = "F0",
-                cross: pd.DataFrame | None = None) -> dict:
+                cross: pd.DataFrame | None = None, score_from_ms: int | None = None) -> dict:
     params = {**FROZEN_PARAMS, **(params or {})}
     spec = spec_for(costs, symbol)
     if rv_window is None:                # ~6h of bars regardless of bar width
@@ -268,6 +297,8 @@ def walkforward(bars: pd.DataFrame, cfg: Settings, costs, symbol: str = "SYM",
     windows, all_pnl, base_pnl, trades_meta = [], [], [], []
     for wi, a in enumerate(starts):
         b, c = a + train_n, a + train_n + test_n
+        if score_from_ms is not None and int(F["ts_open_ms"].iloc[b]) < score_from_ms:
+            continue                       # warm-up window: trains on past data, not scored
         seg, info = add_regime_and_har(F.iloc[a:c].reset_index(drop=True), train_n, cfg)
         tr = seg.iloc[:train_n].reset_index(drop=True)
         te = seg.iloc[train_n:].reset_index(drop=True)

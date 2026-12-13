@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pandas as pd
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -44,11 +45,14 @@ def run_holdout(spec: dict, dev_report: dict, cfg: Settings, loader, costs_fn,
                 ledger_path: Path, record: bool = True) -> dict:
     cell = check_allowed(spec, dev_report, ledger_path)
     n_prev, var_sr = ledger_stats(ledger_path)
+    kw = {}
+    if spec.get("holdout_warmup_days") is not None:    # dev days train the first windows; only holdout bars are scored
+        kw["score_from_ms"] = int(pd.Timestamp(spec["holdout_range"]["start"], tz="UTC").timestamp() * 1000)
     ccfg = replace(cfg, pt_mult=cell["pt"], sl_mult=cell["sl"], max_hold_bars=cell["max_hold"])
     bars = {s: loader(s, cell["bar_minutes"]) for s in spec["symbols"]}
     rep = run_universe(bars, ccfg, {s: costs_fn(s, b) for s, b in bars.items()}, record=False,
                        train_days=spec["fixed"]["train_days"], test_days=spec["fixed"]["test_days"],
-                       bars_per_day=1440 // cell["bar_minutes"], feature_set=cell["feature_set"])
+                       bars_per_day=1440 // cell["bar_minutes"], feature_set=cell["feature_set"], **kw)
     import numpy as np
     pooled = evaluate_gates(np.asarray(rep["pooled_pnl"]), cfg, n_prev + 1, var_sr)
     out = {"grid": spec["id"], "cell": cell["cell_id"], "holdout_range": spec["holdout_range"],
@@ -68,11 +72,10 @@ def main() -> None:
     spec, cfg = load_grid(Path(a.spec)), load_settings()
     dev = json.loads((cfg.reports_dir / f"grid_{spec['id']}.json").read_text())
     from ..data.store import Store
-    from .common import costs_for, load_bars
+    from .common import costs_for
+    from .grid import make_loader
     store = Store(cfg.data_root)
-    r = spec["holdout_range"]
-    loader = lambda s, m: load_bars(store, s, m, start=date.fromisoformat(r["start"]),
-                                    end=date.fromisoformat(r["end"]))
+    loader = make_loader(spec, cfg, store, spec["holdout_range"], spec.get("holdout_warmup_days") or 0)
     out = run_holdout(spec, dev, cfg, loader, lambda s, b: costs_for(s, float(b["close"].mean())),
                       cfg.reports_dir / "trials.json")
     (cfg.reports_dir / f"holdout_{spec['id']}.json").write_text(json.dumps(out, indent=2, default=str))

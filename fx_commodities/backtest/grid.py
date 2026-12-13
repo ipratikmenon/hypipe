@@ -95,6 +95,24 @@ def run_grid(spec: dict, cfg: Settings, loader: Callable, costs_fn: Callable,
             "verdict": "CANDIDATE" if best else "NULL"}
 
 
+def make_loader(spec: dict, cfg: Settings, store, rng: dict | None, warmup_days: int = 0):
+    """Bar loader for a spec: candles from the lake, or aggressor-flow bars when
+    spec["source"] == "orderflow". `rng` bounds the data; warmup_days extends the start back."""
+    from datetime import timedelta
+    from .common import load_bars, load_flow_bars
+    d0 = date.fromisoformat(rng["start"]) - timedelta(days=warmup_days) if rng else None
+    d1 = date.fromisoformat(rng["end"]) if rng else None
+    cache: dict = {}
+
+    def loader(sym, minutes):
+        if (sym, minutes) not in cache:
+            cache[(sym, minutes)] = (load_flow_bars(cfg.data_root, sym, minutes, d0, d1)
+                                     if spec.get("source") == "orderflow"
+                                     else load_bars(store, sym, minutes, start=d0, end=d1))
+        return cache[(sym, minutes)]
+    return loader
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     ap = argparse.ArgumentParser()
@@ -112,15 +130,8 @@ def main() -> None:
     from .common import costs_for, load_bars
     cfg = load_settings()
     store = Store(cfg.data_root)
-    cache: dict = {}
     rng = spec.get("data_range")                 # dev range only; holdout_range is never read here
-    d0, d1 = ((date.fromisoformat(rng["start"]), date.fromisoformat(rng["end"]))
-              if rng else (None, None))
-
-    def loader(sym, minutes):
-        if (sym, minutes) not in cache:
-            cache[(sym, minutes)] = load_bars(store, sym, minutes, start=d0, end=d1)
-        return cache[(sym, minutes)]
+    loader = make_loader(spec, cfg, store, rng)
 
     ledger = cfg.reports_dir / "trials.json"
     rep = run_grid(spec, cfg, loader, lambda s, b: costs_for(s, float(b["close"].mean())),
